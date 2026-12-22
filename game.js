@@ -518,7 +518,7 @@ async function start(saved) {
     pi = 0; drawPick(); camFn = shotFace(picks[0], -1, 1.35); snapCam(); show('#choose', true); snd.music('valle'); await fade(0); await new Promise(r => { chosenR = r; }); chosenR = null;
     const id = picks[pi].id; S.party.push(mk(id, 5)); S.seen[id] = S.got[id] = 1; snd.play('win'); burst(top(picks[pi]), typeColor(id), 120, 4, 0.16, 1.2); show('#choose', false); await wait(1.1); await fade(1); picks.forEach(c => c.dispose()); picks = []; W.uClear.value.w = 0; hero.group.visible = true; camFn = null;
   }
-  mode = 'explora'; busy = !saved; refreshFollower(); hud(); show('#hud', true); explore(0.001); snapCam(1); snd.music('valle'); $('#c').focus(); await fade(0);
+  mode = 'explora'; busy = !saved; hero.group.visible = true; refreshFollower(); hud(); show('#hud', true); explore(0.001); snapCam(1); snd.music('valle'); $('#c').focus(); await fade(0);
   if (!saved) { busy = true; await talk('Diario de viaje', ['Llegaste a Crestabruma al caer la tarde. El Cervastro, guardián del valle, lleva noches sin dormir.', 'Tres guardianes custodian los emblemas que abren las ruinas. Sigue el camino y busca a Ilda junto al lago.', 'En el pasto alto y rojizo viven criaturas salvajes. Debilítalas y usa un sello para vincularlas.']); busy = false; save(); }
 }
 function place() {
