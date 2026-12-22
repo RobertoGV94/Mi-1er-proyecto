@@ -33,7 +33,7 @@ export const MOVES = {
   derrumbe: { n: 'Derrumbe', t: 'roca', p: 80, a: 88, u: 10, e: 'aturde10', d: 'Media ladera encima.' },
   sombra: { n: 'Zarpa umbría', t: 'umbra', p: 48, a: 100, u: 25, d: 'Ataca desde la sombra.' },
   eclipse: { n: 'Eclipse', t: 'umbra', p: 78, a: 92, u: 12, e: 'atk-', d: 'Oscurece y debilita.' },
-  astas: { n: 'Astas del alba', t: 'escarcha', p: 90, a: 95, u: 8, d: 'Luz antigua, filo de hielo.' },
+  astas: { n: 'Astas del alba', t: 'escarcha', p: 65, a: 95, u: 8, d: 'Luz antigua, filo de hielo.' },
   forcejeo: { n: 'Forcejeo', t: 'neutro', p: 35, a: 100, u: 999, d: 'Último recurso.' },
 };
 // s: vida, ataque, defensa, velocidad
@@ -51,7 +51,7 @@ export const SPECIES = {
   gravon: { n: 'Gravón', t: 'roca', s: [66, 62, 88, 26], m: [[1, 'topetazo'], [4, 'pedrada'], [8, 'guardia'], [12, 'derrumbe']], r: 0.45, d: 'Se confunde con una piedra del camino, y le gusta que así sea.' },
   nutrisco: { n: 'Nutrisco', t: 'escarcha', s: [56, 54, 50, 66], m: [[1, 'topetazo'], [3, 'granizo'], [9, 'aliento'], [12, 'carambano']], r: 0.55, d: 'Nada bajo el hielo del lago y rompe la superficie con las espinas del lomo.' },
   lobrumo: { n: 'Lobrumo', t: 'umbra', s: [70, 82, 58, 78], m: [[1, 'topetazo'], [5, 'sombra'], [9, 'zarpazo'], [14, 'eclipse']], r: 0.35, d: 'Caza en silencio. Solo camina junto a quien no le teme.' },
-  cervastro: { n: 'Cervastro', t: 'escarcha', s: [108, 100, 92, 92], m: [[1, 'astas'], [1, 'latigo'], [1, 'glaciar'], [1, 'aliento']], r: 0.12, d: 'El primer amanecer del valle quedó atrapado en sus astas.' },
+  cervastro: { n: 'Cervastro', t: 'escarcha', s: [108, 100, 92, 92], m: [[1, 'astas'], [1, 'latigo'], [1, 'fogata'], [1, 'aliento']], r: 0.12, d: 'El primer amanecer del valle quedó atrapado en sus astas.' },
 };
 export const DEX = Object.keys(SPECIES);
 export const learnset = id => SPECIES[id].m.length ? SPECIES[id].m : SPECIES[SPECIES[id].from].m;
@@ -66,9 +66,9 @@ export const STATUS = { quema: { n: 'Quemado', c: '#ff7a3a' }, hiela: { n: 'Cong
 export const RIVALS = [
   { id: 'g0', body: 'guardian0', n: 'Ilda, guardiana del lago', x: -19.5, z: 40.5, face: 0.5, team: [['nutrisco', 6], ['brotejo', 8]],
     hi: ['El Cervastro lleva tres noches sin dormir. Algo lo inquieta.', 'Para abrir el portal de las ruinas necesitas tres emblemas. El mío se gana peleando.'], win: 'Peleas con calma. Toma el Emblema del Agua.', done: 'Sigue el camino hacia el este. Sauro te espera en la loma.', give: { sello: 5, tonico: 3 }, badge: 'Agua' },
-  { id: 'g1', body: 'guardian1', n: 'Sauro, guardián de la loma', x: 46.5, z: 5.5, face: -0.9, team: [['gravon', 10], ['rayumo', 10], ['plumbra', 11]],
+  { id: 'g1', body: 'guardian1', n: 'Sauro, guardián de la loma', x: 46.5, z: 5.5, face: -0.9, team: [['gravon', 11], ['rayumo', 13], ['plumbra', 13]],
     hi: ['¿Ilda te dio su emblema? Entonces no vienes de paseo.', 'Mis criaturas aprendieron a pelear con el viento en contra.'], win: 'Bien. Muy bien. El Emblema del Viento es tuyo.', done: 'Nerea acampa más allá del bosque. No le hables por la espalda.', give: { sellomayor: 3, tonico: 3, esencia: 1 }, badge: 'Viento' },
-  { id: 'g2', body: 'guardian2', n: 'Nerea, guardiana de la sombra', x: -14, z: -41.5, face: -0.4, team: [['lobrumo', 14], ['noctalar', 15], ['tempestro', 15]],
+  { id: 'g2', body: 'guardian2', n: 'Nerea, guardiana de la sombra', x: -14, z: -41.5, face: -0.4, team: [['lobrumo', 14], ['noctalar', 14], ['tempestro', 15]],
     hi: ['Escuché tus pasos desde la loma.', 'Si no puedes conmigo, el Cervastro ni siquiera te va a mirar.'], win: 'Ve. El Emblema de la Sombra abre lo que falta.', done: 'El portal está al norte, donde se pone el sol.', give: { sellomayor: 5, tonicomayor: 4, esencia: 2 }, badge: 'Sombra' },
 ];
 export const BOSS = { sp: 'cervastro', lv: 19, x: 0, z: -92 };
