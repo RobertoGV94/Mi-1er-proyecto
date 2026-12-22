@@ -59,7 +59,14 @@ En pantallas táctiles aparecen una palanca para moverse y un botón de menú.
 
 La partida se guarda sola en el navegador después de cada combate, al descansar junto al fuego y al cerrar el menú. Si borras los datos del navegador, se pierde. La partida de otra dirección, como la versión publicada en claude.ai, no aparece aquí.
 
-Si va lento, baja los gráficos en **Menú > Opciones**.
+## Gráficos y velocidad
+
+En **Menú > Opciones > Gráficos**:
+
+- **Automática** (así empieza): mide cuánto tarda cada imagen y baja o sube la calidad sola.
+- **Baja**, **Media** o **Alta**: la calidad queda fija en la que elijas.
+
+**Mostrar FPS** enseña arriba cuántas imágenes por segundo logra tu computadora. 60 es muy fluido; menos de 30 se siente lento.
 
 ## Archivos
 
@@ -70,4 +77,6 @@ Si va lento, baja los gráficos en **Menú > Opciones**.
 | `data.js` | Criaturas, movimientos, objetos y rivales |
 | `creatures.js` | Modelos 3D y animación de las criaturas |
 | `world.js` | Terreno, cielo, agua y vegetación |
+| `quality.js` | Niveles de gráficos y ajuste automático |
+| `quality.test.mjs` | Pruebas del ajuste automático (`node --test`) |
 | `sound.js` | Música y efectos de sonido |

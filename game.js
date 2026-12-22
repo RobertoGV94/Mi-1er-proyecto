@@ -1,12 +1,12 @@
 // Crestabruma: exploración, combate, captura, progreso y guardado.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import * as W from './world.js';
-import { Creature, prepare, setShells, SHELLS } from './creatures.js';
+import { Creature, prepare, setShells, warm, stepWarm, isReady } from './creatures.js';
+import { Q, AutoQuality, STEPS, stepConfig } from './quality.js';
 import { TYPES, MOVES, SPECIES, DEX, ITEMS, STATUS, RIVALS, BOSS, LOOT, eff, learnset, beats } from './data.js';
 import { Sound } from './sound.js';
 
@@ -17,9 +17,11 @@ const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } cat
 const snd = new Sound();
 
 // ---------- calidad ----------
-const Q = { baja: { px: 0.7, grass: 30000, shells: 10, shadow: 1024, rays: 0 }, media: { px: 1, grass: 75000, shells: 18, shadow: 2048, rays: 1 }, alta: { px: 1.5, grass: 130000, shells: 28, shadow: 4096, rays: 1 } };
-const opts = { q: 'media', vol: 0.6, auto: true, ...store.get('crestabruma-opciones') };
+// opts.auto: ajuste automático. Al elegir un nivel a mano se apaga y manda opts.q.
+const opts = { q: 'media', vol: 0.6, auto: true, fps: false, ...store.get('crestabruma-opciones') };
 if (!Q[opts.q]) opts.q = 'media';
+const auto = new AutoQuality(opts.step);
+let cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q];
 const GRASS_PATCH = 56;
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('#c'), powerPreference: 'high-performance' });
@@ -32,13 +34,23 @@ Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, n
 const fill = new THREE.DirectionalLight(0xffd9b8, 0); const fx = new THREE.PointLight(0xffffff, 0, 18, 1.6);
 scene.add(sun, sun.target, fill, fill.target, fx);
 
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
-composer.addPass(new RenderPass(scene, cam));
-// quita píxeles inválidos antes del resplandor, para que no aparezcan destellos blancos
-composer.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'varying vec2 u;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,u).rgb;bool ok=c.r>=0.&&c.g>=0.&&c.b>=0.&&c.r<200.&&c.g<200.&&c.b<200.;gl_FragColor=vec4(ok?min(c,vec3(12.)):vec3(.2),1.);}' }));
+// La escena se dibuja con bordes suavizados una sola vez; los efectos posteriores usan imágenes simples.
+const FS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
+class ScenePass extends Pass {
+  constructor() {
+    super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: cfg.aa });
+    // quita píxeles inválidos antes del resplandor, para que no aparezcan destellos blancos
+    this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tDiffuse: { value: this.rt.texture } }, vertexShader: FS, fragmentShader: 'varying vec2 u;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,u).rgb;bool ok=c.r>=0.&&c.g>=0.&&c.b>=0.&&c.r<200.&&c.g<200.&&c.b<200.;gl_FragColor=vec4(ok?min(c,vec3(12.)):vec3(.2),1.);}' }));
+  }
+  setSize(w, h) { this.rt.setSize(w, h); }
+  setSamples(n) { if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); } }
+  render(r, write, read) { r.setRenderTarget(this.rt); r.render(scene, cam); r.setRenderTarget(read); this.quad.render(r); }
+}
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false })), scenePass = new ScenePass();
+composer.addPass(scenePass);
 const grade = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector3() }, uRays: { value: 1 }, uT: { value: 0 }, uV: { value: 1 } },
-  vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  vertexShader: FS,
   fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform vec3 uSun;uniform float uRays,uT,uV;
     float h(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}
     void main(){vec3 c=texture2D(tDiffuse,u).rgb;
@@ -47,21 +59,25 @@ const grade = new ShaderPass({
         c+=r*.011*uSun.z;}
       float l=dot(c,vec3(.3,.55,.15));c=mix(c,c*vec3(.93,.98,1.12),smoothstep(.35,.0,l)*.7);c=mix(vec3(l),c,1.08);
       c*=1.-uV*.42*smoothstep(.35,.95,length((u-.5)*vec2(1.15,1.)));
-      c+=(h(u*913.+fract(uT)*7.)-.5)*.016*(.4+l);gl_FragColor=vec4(max(c,0.),1.);}`,
+      c+=(h(u*913.+fract(uT)*7.)-.5)*.016*(.4+l);gl_FragColor=vec4(max(c,0.),1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
 });
 const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.6, 1.15);
-composer.addPass(bloom); composer.addPass(grade); composer.addPass(new OutputPass());
+composer.addPass(bloom); composer.addPass(grade); // el último paso también ajusta tono y color
 function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 2) * Q[opts.q].px, k = Math.min(r, 2560 / Math.max(w, 1));
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 2) * cfg.px, k = Math.min(r, 2560 / Math.max(w, 1));
   renderer.setPixelRatio(k); renderer.setSize(w, h, false); composer.setPixelRatio(k); composer.setSize(w, h);
   cam.aspect = w / h; cam.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 let grass;
 function applyQuality() {
-  const q = Q[opts.q]; setShells(q.shells); if (grass) grass.geometry.instanceCount = q.grass;
-  if (sun.shadow.mapSize.x !== q.shadow) { sun.shadow.mapSize.set(q.shadow, q.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-  grade.uniforms.uRays.value = q.rays; resize(); store.set('crestabruma-opciones', opts);
+  cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q]; opts.step = auto.i; setShells(cfg.shells); grass?.setCount(cfg.grass);
+  if (sun.shadow.mapSize.x !== cfg.shadow) { sun.shadow.mapSize.set(cfg.shadow, cfg.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  sun.shadow.autoUpdate = cfg.every === 1; sun.shadow.needsUpdate = true;
+  scenePass.setSamples(cfg.aa); grade.uniforms.uRays.value = cfg.rays; resize(); store.set('crestabruma-opciones', opts);
 }
 
 // ---------- partículas ----------
@@ -112,7 +128,7 @@ let hero, follower, sites, npcs = [], roam = [], lootObjs = [], boss, title3d;
 const pl = { p: V3(), yaw: Math.PI, v: 0 }, view = { yaw: Math.PI, pitch: 0.12, d: 4.6, shake: 0 };
 const camPos = V3(), camLook = V3(); let camFn = null;
 const typeColor = id => TYPES[SPECIES[id].t].c;
-const spawn = (id, n) => { const c = new Creature(id, SPECIES[id] ? typeColor(id) : '#ff6a1a', n || SHELLS); scene.add(c.group); return c; };
+const spawn = (id, n) => { const c = new Creature(id, SPECIES[id] ? typeColor(id) : '#ff6a1a', n); scene.add(c.group); return c; };
 const ground = (o, x, z) => o.position.set(x, W.groundH(x, z), z);
 
 // retratos para los menús
@@ -170,6 +186,8 @@ function refreshFollower() {
 function spawnRoam() {
   const near = W.ZONES.filter(z => { const d = Math.hypot(z.x - pl.p.x, z.z - pl.p.z); return d < 62; });
   for (const z of near) {
+    // prepara las especies de la zona poco a poco antes de que aparezcan, para no congelar la imagen
+    if (!z.sp.every(isReady)) { z.sp.forEach(warm); continue; }
     if (roam.length >= 5 || roam.filter(r => r.zone === z).length >= 2) continue;
     const a = rnd(6.28), d = rnd(z.r * 0.8), x = z.x + Math.cos(a) * d, y = z.z + Math.sin(a) * d; if (Math.hypot(x - pl.p.x, y - pl.p.z) < 13) continue;
     const id = pick(z.sp), c = spawn(id); ground(c.group, x, y); roam.push({ id, c, zone: z, lv: Math.round(rnd(z.lv[0], z.lv[1])), tx: x, tz: y, w: rnd(3) }); return;
@@ -212,11 +230,11 @@ function explore(dt) {
     if (d > 0.3 && r.w < 0) { v = r.c.def.kind === 'bird' ? 0.7 : 1.15; const x = g.position.x + dx / d * v * dt, z = g.position.z + dz / d * v * dt; ground(g, x, z); g.rotation.y = turn(g.rotation.y, Math.atan2(dx, dz), dt * 3); }
     else if (r.w < -0.1) { r.w = rnd(1.5, 5); const a = rnd(6.28), q = rnd(r.zone.r * 0.85); r.tx = r.zone.x + Math.cos(a) * q; r.tz = r.zone.z + Math.sin(a) * q; }
     if (dp < 7 && r.w > 0) g.rotation.y = turn(g.rotation.y, Math.atan2(pl.p.x - g.position.x, pl.p.z - g.position.z), dt * 3);
-    r.c.setShellCount(dp < 14 ? SHELLS : dp < 30 ? Math.ceil(SHELLS * 0.5) : 5); r.c.update(dt, v);
+    r.c.detail(dp < 14 * cfg.lod ? 0 : dp < 30 * cfg.lod ? 1 : 2); r.c.update(dt, v);
     if (!busy && safe <= 0 && dp < 1.1 + r.c.length * 0.5) { const w = mk(r.id, r.lv); clearRoam(r); battle({ wild: w }); return; }
   }
-  for (const n of npcs) { const d = Math.hypot(n.x - pl.p.x, n.z - pl.p.z); n.c.group.visible = d < 90; if (d < 40) { n.c.group.rotation.y = turn(n.c.group.rotation.y, d < 6 ? Math.atan2(pl.p.x - n.x, pl.p.z - n.z) : n.r.face, dt * 3); n.c.update(dt); } }
-  if (boss) { const d = Math.hypot(BOSS.x - pl.p.x, BOSS.z - pl.p.z); boss.group.visible = d < 95; if (d < 70) { boss.setShellCount(d < 25 ? SHELLS : 8); boss.update(dt); } }
+  for (const n of npcs) { const d = Math.hypot(n.x - pl.p.x, n.z - pl.p.z); n.c.group.visible = d < 90; n.c.detail(d < 16 * cfg.lod ? 0 : 1); if (d < 40) { n.c.group.rotation.y = turn(n.c.group.rotation.y, d < 6 ? Math.atan2(pl.p.x - n.x, pl.p.z - n.z) : n.r.face, dt * 3); n.c.update(dt); } }
+  if (boss) { const d = Math.hypot(BOSS.x - pl.p.x, BOSS.z - pl.p.z); boss.group.visible = d < 95; if (d < 70) { boss.detail(d < 25 ? 0 : d < 45 ? 1 : 2); boss.update(dt); } }
   near = null;
   if (!busy) {
     const at = (x, z, r) => Math.hypot(x - pl.p.x, z - pl.p.z) < r;
@@ -242,7 +260,7 @@ async function meet(n) {
   busy = false;
 }
 async function finalFight() {
-  busy = true; await talk('Cervastro', ['El aire se enfría. Sus astas alumbran las columnas.', 'Baja la cabeza y te mide con la mirada.']); boss.group.visible = false; const b = boss; boss = null;
+  busy = true; await talk('Cervastro', ['El aire se enfría. Sus astas alumbran las columnas.', 'Baja la cabeza y te mide con la mirada.']); boss.group.visible = false; const b = boss; b.detail(0); boss = null;
   const won = await battle({ wild: mk(BOSS.sp, BOSS.lv), boss: true });
   if (won) { b.dispose(); S.flags.fin = 1; busy = true; hud(); save(); await talk(null, [S.got.cervastro ? 'El Cervastro camina ahora a tu lado. El valle, por fin, duerme tranquilo.' : 'El Cervastro inclina las astas, satisfecho, y se pierde entre la bruma.', `Terminaste la historia de Crestabruma con ${Object.keys(S.got).length} de ${DEX.length} criaturas vinculadas. Puedes seguir explorando.`]); } else { boss = b; boss.group.visible = true; }
   busy = false;
@@ -456,7 +474,7 @@ function drawMenu() {
     mochila: () => `<div class="grid">${Object.entries(S.bag).filter(e => e[1] > 0).map(([k, n]) => `<article class="panel" style="padding:14px"><h3 style="font-size:27px">${ITEMS[k].n} ×${n}</h3><p style="color:var(--dim)">${ITEMS[k].d}</p><div class="mon" style="display:block;padding:0"><div class="acts">${ITEMS[k].k === 'sello' ? '' : S.party.map((c, i) => usableOn(k, c) ? `<button class="b" data-a="usa" data-k="${k}" data-i="${i}">${name(c)} ${c.hp}/${maxHp(c)}</button>` : '').join('')}</div></div></article>`).join('') || 'La mochila está vacía.'}</div>`,
     registro: () => `<p style="margin-bottom:14px">${Object.keys(S.got).length} vinculadas, ${Object.keys(S.seen).length} vistas, ${DEX.length} en total.</p><div class="grid">${DEX.map((id, i) => { const s = SPECIES[id]; return S.seen[id] || S.got[id] ? `<article class="mon panel"><img alt="" src="${portrait(id)}"><div><h3>${s.n}</h3><span class="tag" style="--t:${TYPES[s.t].c}">${TYPES[s.t].n}</span> ${S.got[id] ? 'Vinculada' : 'Vista'}<p>${S.got[id] ? s.d : 'Vincúlala para saber más.'}</p></div></article>` : `<article class="mon panel"><div class="no">${i + 1}</div><div><h3>Desconocida</h3><p>Aún no la encuentras.</p></div></article>`; }).join('')}</div>`,
     elementos: () => `<div class="grid">${Object.keys(TYPES).filter(t => t !== 'neutro').map(t => `<article class="panel" style="padding:16px;border-left:6px solid ${TYPES[t].c}"><h3 style="font-size:29px">${TYPES[t].n}</h3><p>Vence a ${beats(t).map(x => TYPES[x].n).join(' y ')}</p></article>`).join('')}</div><p style="margin-top:16px">Un ataque muy eficaz hace el doble de daño. Un movimiento del mismo elemento que su criatura pega 40 % más.</p>`,
-    opciones: () => `<div class="set"><span>Gráficos</span>${Object.keys(Q).map(q => `<button class="b ${opts.q === q ? 'main' : ''}" data-a="q" data-k="${q}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><div class="set"><span>Volumen</span>${[0, 0.3, 0.6, 1].map(v => `<button class="b ${opts.vol === v ? 'main' : ''}" data-a="v" data-k="${v}">${v * 100} %</button>`).join('')}</div><div class="set"><span>Pantalla</span><button class="b" data-a="full">Pantalla completa</button></div><p>La partida se guarda sola en este navegador después de cada combate y al descansar.</p>`,
+    opciones: () => `<div class="set"><span>Gráficos</span><button class="b ${opts.auto ? 'main' : ''}" data-a="auto">Automática${opts.auto ? ` (ahora ${STEPS[auto.i][0]})` : ''}</button>${Object.keys(Q).map(q => `<button class="b ${!opts.auto && opts.q === q ? 'main' : ''}" data-a="q" data-k="${q}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><div class="set"><span>Mostrar FPS</span><button class="b ${opts.fps ? 'main' : ''}" data-a="fps">${opts.fps ? 'Sí' : 'No'}</button></div><div class="set"><span>Volumen</span>${[0, 0.3, 0.6, 1].map(v => `<button class="b ${opts.vol === v ? 'main' : ''}" data-a="v" data-k="${v}">${v * 100} %</button>`).join('')}</div><div class="set"><span>Pantalla</span><button class="b" data-a="full">Pantalla completa</button></div><p>La partida se guarda sola en este navegador después de cada combate y al descansar.</p>`,
   };
   $('#menu').innerHTML = `<div><header><h2>${tab[0].toUpperCase() + tab.slice(1)}</h2>${Object.keys(V).map(k => `<button class="b ${k === tab ? 'main' : ''}" data-a="tab" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}<button class="b" data-a="x">Cerrar</button></header>${V[tab]()}</div>`;
 }
@@ -464,10 +482,10 @@ $('#menu').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const { a, k } = b.dataset, i = +b.dataset.i; snd.play('ui');
   if (a === 'x') return closeMenu(); if (a === 'tab') tab = k;
   if (a === 'frente') S.party.unshift(...S.party.splice(i, 1)); if (a === 'deja' && S.party.length > 1 && S.party.some((c, j) => j !== i && c.hp > 0)) S.box.push(...S.party.splice(i, 1)); if (a === 'saca' && S.party.length < 6) S.party.push(...S.box.splice(i, 1));
-  if (a === 'usa') { useItem(k, S.party[i]); snd.play('heal'); } if (a === 'q') { opts.q = k; opts.auto = false; applyQuality(); refreshShells(); } if (a === 'v') { opts.vol = +k; snd.volume(opts.vol); store.set('crestabruma-opciones', opts); }
+  if (a === 'usa') { useItem(k, S.party[i]); snd.play('heal'); } if (a === 'q') { opts.q = k; opts.auto = false; applyQuality(); } if (a === 'auto') { opts.auto = true; auto.hold = false; auto.max = STEPS.length - 1; auto.reset(); applyQuality(); }
+  if (a === 'fps') { opts.fps = !opts.fps; showFps(); store.set('crestabruma-opciones', opts); } if (a === 'v') { opts.vol = +k; snd.volume(opts.vol); store.set('crestabruma-opciones', opts); }
   if (a === 'full') (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())?.catch?.(() => toast('Tu navegador no permitió pantalla completa.')); drawMenu();
 };
-function refreshShells() { if (follower) { follower.dispose(); follower = null; refreshFollower(); } }
 
 // ---------- entrada ----------
 addEventListener('keydown', e => {
@@ -500,7 +518,7 @@ async function start(saved) {
     pi = 0; drawPick(); camFn = shotFace(picks[0], -1, 1.35); snapCam(); show('#choose', true); snd.music('valle'); await fade(0); await new Promise(r => { chosenR = r; }); chosenR = null;
     const id = picks[pi].id; S.party.push(mk(id, 5)); S.seen[id] = S.got[id] = 1; snd.play('win'); burst(top(picks[pi]), typeColor(id), 120, 4, 0.16, 1.2); show('#choose', false); await wait(1.1); await fade(1); picks.forEach(c => c.dispose()); picks = []; W.uClear.value.w = 0; hero.group.visible = true; camFn = null;
   }
-  mode = 'explora'; busy = !saved; refreshFollower(); hud(); show('#hud', true); explore(0.001); snapCam(1); snd.music('valle'); $('#c').focus(); await fade(0); fpsN = fpsT = 0;
+  mode = 'explora'; busy = !saved; refreshFollower(); hud(); show('#hud', true); explore(0.001); snapCam(1); snd.music('valle'); $('#c').focus(); await fade(0);
   if (!saved) { busy = true; await talk('Diario de viaje', ['Llegaste a Crestabruma al caer la tarde. El Cervastro, guardián del valle, lleva noches sin dormir.', 'Tres guardianes custodian los emblemas que abren las ruinas. Sigue el camino y busca a Ilda junto al lago.', 'En el pasto alto y rojizo viven criaturas salvajes. Debilítalas y usa un sello para vincularlas.']); busy = false; save(); }
 }
 function place() {
@@ -511,9 +529,9 @@ function place() {
 
 // ---------- bucle ----------
 function snapCam(ex) { if (ex) { for (let i = 0; i < 40; i++) explore(0.05); } else if (camFn) { const [p, l] = camFn(time); camPos.copy(p); camLook.copy(l); } }
-let fireT = 0, mapT = 0, fpsN = 0, fpsT = 0, fov = 52, offX = 0, offY = 0;
+let fireT = 0, mapT = 0, frame = 0, fov = 52, offX = 0, offY = 0;
 function update(dt) {
-  time += dt; W.uTime.value = time; stepTimers();
+  time += dt; W.uTime.value = time; stepTimers(); if (!busy) stepWarm(4);
   if (mode === 'explora') explore(dt);
   if (B) { B.A?.update(dt); B.E?.update(dt); } picks.forEach(c => c.update(dt));
   if (mode === 'titulo') { const a = time * 0.05; camPos.set(9.6 + Math.sin(a) * 0.6, W.groundH(9, 90) + 1.35, 89.5); camLook.set(6.4, W.groundH(9, 90) + 1.75, 76); title3d?.update(dt); }
@@ -533,12 +551,18 @@ function update(dt) {
   const s = W.SUN.clone().multiplyScalar(500).add(cam.position).project(cam); grade.uniforms.uSun.value.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, s.z < 1 ? clamp(1.7 - Math.max(Math.abs(s.x), Math.abs(s.y)), 0, 1) : 0); grade.uniforms.uT.value = time;
   mapT -= dt; if (mode === 'explora' && mapT < 0) { mapT = 0.07; drawMap(); }
 }
-function draw() { pMesh.material.uniforms.uH.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360)); composer.render(); }
+function draw() { pMesh.material.uniforms.uH.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360)); if (cfg.every > 1 && ++frame % cfg.every === 0) sun.shadow.needsUpdate = true; W.cull(cam, grass, sun.target.position, 34, cfg.lod); composer.render(); }
 let last = 0;
 function loop(t) {
   requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (raw <= 0) return; update(Math.min(raw, 0.05)); draw();
-  if (opts.auto && mode === 'explora' && !busy && raw < 1) { fpsN++; fpsT += raw; if (fpsT > 5) { const f = fpsN / fpsT; fpsN = fpsT = 0; if (f < 27 && opts.q !== 'baja') { opts.q = opts.q === 'alta' ? 'media' : 'baja'; applyQuality(); refreshShells(); toast(`Gráficos en ${opts.q} para que corra fluido. Puedes cambiarlo en Opciones.`); } } }
+  // ajuste automático: baja en cualquier momento del juego; sube solo al explorar, para no interrumpir un combate
+  if (scenario !== mode) { scenario = mode; auto.reset(); }
+  if (opts.auto && (mode === 'explora' || mode === 'combate') && $('#menu').hidden && !document.hidden && auto.frame(raw * 1000, mode === 'explora' && !busy)) applyQuality();
+  if (opts.fps && raw < 1) { fpsN++; fpsT += raw; if (fpsT >= 0.5) { $('#fps').textContent = `${Math.round(fpsN / fpsT)} FPS · ${(fpsT / fpsN * 1000).toFixed(1)} ms · ${opts.auto ? `automática, ${STEPS[auto.i][0]}` : opts.q}`; fpsN = fpsT = 0; } }
 }
+let scenario = '', fpsN = 0, fpsT = 0;
+function showFps() { fpsN = fpsT = 0; $('#fps').textContent = 'Midiendo…'; show('#fps', opts.fps); }
+showFps();
 
 // ---------- arranque ----------
 async function boot(hot) {
@@ -555,4 +579,4 @@ async function boot(hot) {
 window.claude?.hot?.snapshot?.(() => S?.party.length ? { save: { ...S, x: pl.p.x, z: pl.p.z } } : {});
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 // ganchos para pruebas
-window.__juego = { update, draw, pl, view, battle, mk, openMenu, closeMenu, start, meet, snapCam, get S() { return S; }, get B() { return B; }, get mode() { return mode; }, get npcs() { return npcs; }, get near() { return near; }, spawnRoam, get roam() { return roam; }, get busy() { return busy; }, get next() { return next; }, get choice() { return menuResolve; }, get say() { return sayResolve; }, get boss() { return boss; } };
+window.__juego = { auto, opts, get cfg() { return cfg; }, update, draw, pl, view, battle, mk, openMenu, closeMenu, start, meet, snapCam, get S() { return S; }, get B() { return B; }, get mode() { return mode; }, get npcs() { return npcs; }, get near() { return near; }, spawnRoam, get roam() { return roam; }, get busy() { return busy; }, get next() { return next; }, get choice() { return menuResolve; }, get say() { return sayResolve; }, get boss() { return boss; } };

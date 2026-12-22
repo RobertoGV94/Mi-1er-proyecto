@@ -36,6 +36,7 @@ kbd{font:700 13px/1 "Alegreya Sans",sans-serif;border:1px solid var(--line);bord
 #toast{position:absolute;left:50%;top:76px;transform:translateX(-50%);padding:9px 18px;transition:opacity .3s;opacity:0;pointer-events:none;text-align:center}
 #dlg{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);width:min(780px,calc(100% - 32px));padding:18px 22px;min-height:96px;font-size:20px;cursor:pointer}
 #dlg b{display:block;font:600 24px/1 "Grenze Gotisch",serif;color:#ffb79f;margin-bottom:6px}
+#fps{position:fixed;left:50%;top:8px;transform:translateX(-50%);padding:3px 10px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
 #battle{pointer-events:none}
 .card{position:absolute;width:min(330px,calc(100% - 32px));padding:12px 16px}.card header{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.card h2{font-size:30px}.card .bar{height:10px}
 #foe{left:20px;top:20px}#ally{right:20px;bottom:206px}
@@ -77,6 +78,7 @@ kbd{font:700 13px/1 "Alegreya Sans",sans-serif;border:1px solid var(--line);bord
 <div id="choose" class="ui" hidden style="pointer-events:none"><div id="pick" class="panel"></div></div>
 <div class="ui" style="pointer-events:none"><div id="toast" class="panel" role="status"></div></div>
 <div id="fade"></div>
+<div id="fps" class="panel" hidden></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script>
 { const fail = t => { const p = document.querySelector('#title p'); if (p && !window.__listo) p.textContent = t; };

@@ -177,7 +177,8 @@ export function buildSky(scene, renderer) {
     fragmentShader: `varying vec3 vD;${HAZE}${SKY}void main(){vec3 d=normalize(vD);vec3 c=sky(d,${detail});${detail === '1.' ? '' : 'if(d.y<0.)c=mix(c,vec3(.10,.085,.06),smoothstep(0.,-.25,d.y));'}gl_FragColor=vec4(c,1.);}`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), mat('1.'));
-  dome.frustumCulled = false; dome.renderOrder = -10; scene.add(dome);
+  dome.frustumCulled = false; dome.renderOrder = 3; // al final: solo se pinta el cielo que queda a la vista
+  scene.add(dome);
   const env = new THREE.Scene(); env.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), mat('0.')));
   const pm = new THREE.PMREMGenerator(renderer);
   scene.environment = pm.fromScene(env, 0.02).texture;
@@ -229,7 +230,16 @@ export function buildTerrain(scene) {
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, heights[i]);
   g.computeVertexNormals();
-  const t = new THREE.Mesh(g, groundMaterial(false)); t.receiveShadow = true; scene.add(t);
+  // en parcelas, para no dibujar las que quedan fuera de cámara
+  const C = 50, all = g.index.array, mat = groundMaterial(false), v = new THREE.Vector3();
+  for (let cj = 0; cj < CELLS; cj += C) for (let ci = 0; ci < CELLS; ci += C) {
+    const o = new THREE.BufferGeometry(), ix = new Uint32Array(C * C * 6), box = new THREE.Box3();
+    for (let j = 0; j < C; j++) ix.set(all.subarray(((cj + j) * CELLS + ci) * 6, ((cj + j) * CELLS + ci + C) * 6), j * C * 6);
+    Object.assign(o.attributes, g.attributes); o.setIndex(new THREE.BufferAttribute(ix, 1));
+    for (const i of ix) box.expandByPoint(v.fromBufferAttribute(p, i));
+    o.boundingBox = box; o.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const t = new THREE.Mesh(o, mat); t.receiveShadow = true; t.renderOrder = 2; scene.add(t);
+  }
   // cordillera lejana
   const fg = new THREE.RingGeometry(150, 900, 200, 34).rotateX(-Math.PI / 2), q = fg.attributes.position;
   for (let i = 0; i < q.count; i++) {
@@ -238,7 +248,7 @@ export function buildTerrain(scene) {
     q.setY(i, -22 + smooth(155, 420, r) * (40 + Math.pow(rd, 2.6) * 230) * gap(x, z));
   }
   fg.computeVertexNormals();
-  scene.add(new THREE.Mesh(fg, groundMaterial(true)));
+  const far = new THREE.Mesh(fg, groundMaterial(true)); far.renderOrder = 2; scene.add(far);
 }
 
 // ---------- agua ----------
@@ -274,15 +284,19 @@ export function buildWater(scene) {
 }
 
 // ---------- pasto (sigue al jugador) ----------
+const TILES = 7;
 export function buildGrass(scene, count, patch) {
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -0.8, 0.4, 0, 0.8, 0.4, 0, -0.5, 0.75, 0, 0.5, 0.75, 0, 0, 1, 0]), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(21).fill(0).map((_, i) => i % 3 === 1 ? 1 : 0), 3));
-  g.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]);
-  const o = new Float32Array(count * 4), r = rng(7);
-  for (let i = 0; i < count * 4; i++) o[i] = r();
-  g.setAttribute('aO', new THREE.InstancedBufferAttribute(o, 4));
-  g.instanceCount = count;
+  const blade = (verts, index) => {
+    const g = new THREE.InstancedBufferGeometry(), n = verts.length;
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n).map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+    g.setIndex(index); return g;
+  };
+  const near = () => blade([-1, 0, 0, 1, 0, 0, -0.8, 0.4, 0, 0.8, 0.4, 0, -0.5, 0.75, 0, 0.5, 0.75, 0, 0, 1, 0], [0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]);
+  const far = () => blade([-1, 0, 0, 1, 0, 0, -0.5, 0.75, 0, 0.5, 0.75, 0, 0, 1, 0], [0, 1, 2, 2, 1, 3, 2, 3, 4]);
+  // las hojas se reparten en parcelas para dibujar solo las que ve la cámara
+  const tiles = Array.from({ length: TILES * TILES }, (_, i) => ({ cx: (i % TILES + 0.5) / TILES * patch, cz: ((i / TILES | 0) + 0.5) / TILES * patch, o: [], ids: [] })), r = rng(7);
+  for (let i = 0; i < count; i++) { const a = r(), b = r(), t = tiles[Math.floor(b * TILES) * TILES + Math.floor(a * TILES)]; t.o.push(a, b, r(), r()); t.ids.push(i); }
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uH: { value: heightTex }, uMask: { value: maskTex }, uNoise: { value: noiseTex }, uTime, uPlayer, uClear });
@@ -322,9 +336,73 @@ export function buildGrass(scene, count, patch) {
       totalEmissiveRadiance+=vC*vec3(2.6,1.5,.6)*back*vT*vT*.8;
       #endif`);
   };
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh);
-  return mesh;
+  for (const t of tiles) {
+    const aO = new THREE.InstancedBufferAttribute(new Float32Array(t.o), 4); t.o = null; t.near = near(); t.far = far(); t.near.setAttribute('aO', aO); t.far.setAttribute('aO', aO);
+    t.mesh = new THREE.Mesh(t.near, m); t.mesh.frustumCulled = false; t.mesh.receiveShadow = true; scene.add(t.mesh);
+  }
+  const s = new THREE.Sphere(new THREE.Vector3(), 0), half = patch / 2, e = half / TILES, wrap = (a, c) => ((a - c + half) % patch + patch) % patch - half;
+  return {
+    setCount(n) { for (const t of tiles) { let k = t.ids.findIndex(i => i >= n); if (k < 0) k = t.ids.length; t.near.instanceCount = t.far.instanceCount = k; } },
+    // mismo reacomodo que hace el sombreador: cada parcela da la vuelta alrededor del jugador
+    cull(frustum, eye, lod) {
+      const c = uPlayer.value;
+      for (const t of tiles) {
+        const dx = wrap(t.cx, c.x), dz = wrap(t.cz, c.z); let near = 1e9;
+        for (const x of Math.abs(dx) + e > half ? [dx, dx - Math.sign(dx) * patch] : [dx]) for (const z of Math.abs(dz) + e > half ? [dz, dz - Math.sign(dz) * patch] : [dz]) {
+          if (Math.hypot(Math.max(0, Math.abs(x) - e), Math.max(0, Math.abs(z) - e)) >= half) continue;
+          s.center.set(c.x + x, groundH(c.x + x, c.z + z) + 0.6, c.z + z); s.radius = e * 1.4143 + 3;
+          if (frustum.intersectsSphere(s)) near = Math.min(near, Math.hypot(s.center.x - eye.x, s.center.z - eye.z) - e * 1.4143);
+        }
+        t.mesh.visible = near < 1e9; t.mesh.geometry = near < 13 * lod ? t.near : t.far; t.mesh.renderOrder = 0.1 + Math.max(0, near) * 0.001;
+      }
+    },
+  };
+}
+
+// ---------- plantas y rocas repetidas: solo se mandan las que se ven o dan sombra a la vista ----------
+const herds = [];
+class Herd {
+  // parts: [{ near, far, mat, shadow }], list: [x, y, z, escala, giro], sphere: [altura, radio] sin escala
+  constructor(scene, parts, list, [sy, sr], lodDist) {
+    this.n = list.length; this.lodDist = lodDist; this.src = new Float32Array(this.n * 16); this.c = new Float32Array(this.n * 4);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    list.forEach(([x, y, z, s, a], i) => { m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, a), new THREE.Vector3(s, s, s)).toArray(this.src, i * 16); this.c.set([x, y + sy * s, z, sr * s], i * 4); });
+    const mesh = (geo, mat) => { const o = new THREE.InstancedMesh(geo, mat, this.n); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.frustumCulled = false; o.count = 0; o.renderOrder = 0.5; scene.add(o); return { o, ids: [] }; };
+    this.near = []; this.far = []; this.shade = [];
+    for (const p of parts) {
+      const a = mesh(p.near, p.mat); a.o.receiveShadow = true; this.near.push(a);
+      const b = mesh(p.far || p.near, p.mat); b.o.receiveShadow = true; this.far.push(b);
+      // malla que solo existe para la sombra: en la imagen dibuja cero copias
+      const s = mesh(p.near, p.mat); s.o.castShadow = true; s.o.onBeforeShadow = () => { s.o.count = s.ids.length; }; s.o.onBeforeRender = () => { s.o.count = 0; }; this.shade.push(s);
+    }
+  }
+  fill(list, ids, shade) {
+    for (const p of list) {
+      if (!shade) p.o.count = ids.length;
+      if (ids.length === p.ids.length && ids.every((v, k) => v === p.ids[k])) continue;
+      p.ids = ids; const d = p.o.instanceMatrix; ids.forEach((v, k) => { for (let a = 0; a < 16; a++) d.array[k * 16 + a] = this.src[v * 16 + a]; });
+      d.clearUpdateRanges(); d.addUpdateRange(0, ids.length * 16); d.needsUpdate = true;
+    }
+  }
+  cull(frustum, eye, light, lod) {
+    const near = [], far = [], shade = [], c = this.c, s = Herd.s, L = this.lodDist * lod;
+    for (let i = 0; i < this.n; i++) {
+      s.center.fromArray(c, i * 4); s.radius = c[i * 4 + 3];
+      if (light(s)) shade.push(i);
+      if (frustum.intersectsSphere(s)) { const d = s.center.distanceTo(eye); (d < L ? near : far).push([d, i]); }
+    }
+    const order = l => l.sort((a, b) => a[0] - b[0]).map(q => q[1]); // de cerca a lejos: lo tapado no se pinta
+    this.fill(this.near, order(near)); this.fill(this.far, order(far)); this.fill(this.shade, shade, true);
+  }
+}
+Herd.s = new THREE.Sphere();
+
+// Elige qué dibujar en este cuadro. half: medio lado de la zona con sombra.
+const F = new THREE.Frustum(), PV = new THREE.Matrix4(), LX = new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), LY = SUN.clone().cross(LX), LD = new THREE.Vector3();
+export function cull(cam, grass, target, half, lod) {
+  F.setFromProjectionMatrix(PV.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  const light = s => { LD.copy(s.center).sub(target); const z = LD.dot(SUN); return Math.abs(LD.dot(LX)) < half + s.radius && Math.abs(LD.dot(LY)) < half + s.radius && z < 89 + s.radius && z > -80 - s.radius; };
+  grass.cull(F, cam.position, lod); for (const h of herds) h.cull(F, cam.position, light, lod);
 }
 
 // ---------- árboles y rocas ----------
@@ -436,49 +514,45 @@ export function buildNature(scene) {
   };
   const M = new THREE.Matrix4(), E = new THREE.Euler(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3();
   const mat4 = (px, py, pz, rx, ry, rz, order = 'YXZ') => M.compose(V.set(px, py, pz), Q.setFromEuler(E.set(rx, ry, rz, order)), S.set(1, 1, 1)).clone();
-  const place = (geo, mat, list, shadow = true) => {
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach(([x, y, z, s, a], i) => im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a), new THREE.Vector3(s, s, s))));
-    im.castShadow = shadow; im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im);
-    return im;
-  };
+  const herd = (parts, list, sphere, lodDist) => herds.push(new Herd(scene, parts, list, sphere, lodDist));
   // pino
   {
-    const cards = [], q = rng(5);
+    const cards = [], few = [], q = rng(5);
     for (let l = 0; l < 23; l++) {
       const t = l / 22, y = 1.3 + t * 7.6, len = (1 - t) * 2.35 + 0.45, n = 7 - (t * 3 | 0);
       for (let k = 0; k < n; k++) {
         const a = k / n * 6.283 + l * 1.7 + q() * 0.5;
-        cards.push(card(len * 1.05, len, mat4(0, y + q() * 0.2, 0, 1.75 - t * 0.75 + q() * 0.2, a, 0), v => { v.y = (v.y - y) * 0.7 + 0.75; v.normalize(); }));
+        const M4 = mat4(0, y + q() * 0.2, 0, 1.75 - t * 0.75 + q() * 0.2, a, 0), nor = v => { v.y = (v.y - y) * 0.7 + 0.75; v.normalize(); };
+        cards.push(card(len * 1.05, len, M4, nor)); if ((k + l) % 2 === 0) few.push(card(len * 1.6, len * 1.04, M4, nor)); // de lejos: la mitad de ramas, más anchas
       }
     }
-    place(mergeGeometries(cards), leafMat(branchTexture('pino'), 0x8fa07a, '1.'), spots.pino);
-    place(new THREE.CylinderGeometry(0.05, 0.24, 8.4, 8).translate(0, 4.1, 0), bark, spots.pino);
+    herd([{ near: mergeGeometries(cards), far: mergeGeometries(few), mat: leafMat(branchTexture('pino'), 0x8fa07a, '1.') },
+      { near: new THREE.CylinderGeometry(0.05, 0.24, 8.4, 8).translate(0, 4.1, 0), far: new THREE.CylinderGeometry(0.05, 0.24, 8.4, 5, 1, true).translate(0, 4.1, 0), mat: bark }], spots.pino, [4.7, 5.6], 42);
   }
   // árbol de otoño
   {
-    const cards = [], q = rng(8), trunk = [new THREE.CylinderGeometry(0.13, 0.27, 3, 9).translate(0, 1.4, 0)];
+    const cards = [], few = [], q = rng(8), trunk = [new THREE.CylinderGeometry(0.13, 0.27, 3, 9).translate(0, 1.4, 0)];
     const blobs = [[0, 5, 0, 1.7], [1.3, 4.2, 0.4, 1.25], [-1.2, 4.3, -0.5, 1.3], [0.2, 4, -1.3, 1.2], [-0.2, 4.1, 1.3, 1.2]];
     blobs.forEach(([x, y, z, R]) => {
       const dir = new THREE.Vector3(x, y - 2.5, z), L = dir.length();
       trunk.push(new THREE.CylinderGeometry(0.03, 0.11, L, 6).translate(0, L / 2, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())).translate(0, 2.4, 0));
       for (let i = 0; i < 30; i++) {
         const u = q() * 2 - 1, a = q() * 6.283, s = Math.sqrt(1 - u * u), rr = R * (0.55 + q() * 0.45);
-        cards.push(card(1.35, 1.35, mat4(x + s * Math.cos(a) * rr, y - 0.6 + u * rr * 0.8, z + s * Math.sin(a) * rr, q() * 3, q() * 6, q() * 3), v => { v.set(v.x, v.y - 3.6, v.z).normalize(); }));
+        const M4 = mat4(x + s * Math.cos(a) * rr, y - 0.6 + u * rr * 0.8, z + s * Math.sin(a) * rr, q() * 3, q() * 6, q() * 3), nor = v => { v.set(v.x, v.y - 3.6, v.z).normalize(); };
+        cards.push(card(1.35, 1.35, M4, nor)); if (i % 2 === 0) few.push(card(1.85, 1.85, M4, nor));
       }
     });
-    place(mergeGeometries(cards), leafMat(branchTexture('hoja'), 0xb0714a, '1.6'), spots.otono);
-    place(mergeGeometries(trunk), bark, spots.otono);
+    herd([{ near: mergeGeometries(cards), far: mergeGeometries(few), mat: leafMat(branchTexture('hoja'), 0xb0714a, '1.6') }, { near: mergeGeometries(trunk), mat: bark }], spots.otono, [3.6, 4.6], 42);
   }
   const rock = stoneMaterial(0x8d857e, 0.5);
-  [0, 1, 2].forEach(k => place(rockGeo(k + 1), rock, spots.roca.filter((_, i) => i % 3 === k)));
+  [0, 1, 2].forEach(k => herd([{ near: rockGeo(k + 1), far: rockGeo(k + 1, 1), mat: rock }], spots.roca.filter((_, i) => i % 3 === k), [0, 1.4], 38));
 }
 
 // ---------- ruinas, campamento ----------
 export function buildSites(scene) {
-  const stone = stoneMaterial(0xa39684, 0.4), wood = stoneMaterial(0x6b4a30, 1.1), r = rng(11);
+  const stone = stoneMaterial(0xa39684, 0.4), wood = stoneMaterial(0x6b4a30, 1.1), r = rng(11), fixed = [];
   const add = (geo, mat, x, y, z, ry = 0, rx = 0, rz = 0, parent = scene) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz, 'YXZ'); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz, 'YXZ'); m.castShadow = m.receiveShadow = true; parent.add(m); fixed.push(m); return m;
   };
   const rough = (g, k = 0.05) => {
     const p = g.attributes.position;
@@ -532,6 +606,15 @@ export function buildSites(scene) {
   [-1.85, 1.85].forEach(k => add(new THREE.CylinderGeometry(0.04, 0.05, 2.5, 7), wood, CAMP.x + 5.2 + Math.sin(0.45) * k, groundH(CAMP.x + 5.2, CAMP.z + 1) + 1.2, CAMP.z + 1 + Math.cos(0.45) * k));
   colliders.push({ x: CAMP.x, z: CAMP.z, r: 0.95 }, { x: CAMP.x + 5.2, z: CAMP.z + 1, r: 1.9 });
   const fire = new THREE.PointLight(0xff7a2a, 30, 16, 1.8); fire.position.set(CAMP.x, cy + 1, CAMP.z); scene.add(fire);
+  // todo lo fijo del mismo material y lugar se junta en una sola malla
+  const groups = new Map();
+  for (const m of fixed) {
+    const key = m.material.uuid + (m.position.z < 0), g = new THREE.BufferGeometry(), a = m.geometry.attributes;
+    g.setAttribute('position', a.position.clone()); g.setAttribute('normal', a.normal.clone()); g.setIndex(m.geometry.index ? [...m.geometry.index.array] : Array.from({ length: a.position.count }, (_, i) => i));
+    m.updateMatrix(); g.applyMatrix4(m.matrix); m.removeFromParent();
+    if (!groups.has(key)) groups.set(key, { mat: m.material, list: [] }); groups.get(key).list.push(g);
+  }
+  for (const { mat, list } of groups.values()) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = m.receiveShadow = true; scene.add(m); }
   return { seal, fire, fireY: cy };
 }
 

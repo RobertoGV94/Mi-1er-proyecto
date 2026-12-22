@@ -1,5 +1,6 @@
 // Criaturas: cuerpos esculpidos con volúmenes que se funden, piel en capas y huesos.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { noise, fbm, rockGeo, stoneMaterial, uTime, noiseTex } from './world.js';
 
 const V3 = (a, b, c) => new THREE.Vector3(a, b, c);
@@ -35,19 +36,21 @@ function sculptDist(P, k, x, y, z) {
   }
   return d;
 }
-function sculpt(def) {
+// Generador: cede el turno cada tanto para poder esculpir a ratos sin congelar el juego.
+// q < 1 hace la misma forma con menos triángulos.
+function* sculpt(def, q = 1) {
   const P = mirror(def.pieces), k = def.k;
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
   for (const o of P) for (const e of [[o.p, o.r], [o.q, o.s]]) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], e[0][a] - e[1] - k * 0.6); hi[a] = Math.max(hi[a], e[0][a] + e[1] + k * 0.6); }
-  const cell = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / (def.res || 84);
+  const cell0 = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / (def.res || 84), cell = cell0 / q;
   const n = [0, 1, 2].map(a => Math.ceil((hi[a] - lo[a]) / cell / 4) * 4 + 1), [nx, ny, nz] = n;
   const F = new Float32Array(nx * ny * nz), id = (i, j, l) => i + nx * (j + ny * l);
   const B = 4, reach = B * cell * 0.87 * 1.5;
-  for (let l = 0; l < nz; l += B) for (let j = 0; j < ny; j += B) for (let i = 0; i < nx; i += B) {
+  for (let l = 0; l < nz; l += B) for (let j = 0; j < ny; j += B) { yield; for (let i = 0; i < nx; i += B) {
     const c = sculptDist(P, k, lo[0] + (i + 1.5) * cell, lo[1] + (j + 1.5) * cell, lo[2] + (l + 1.5) * cell);
     for (let c2 = l; c2 < Math.min(l + B, nz); c2++) for (let b = j; b < Math.min(j + B, ny); b++) for (let a = i; a < Math.min(i + B, nx); a++)
       F[id(a, b, c2)] = Math.abs(c) > reach ? c : sculptDist(P, k, lo[0] + a * cell, lo[1] + b * cell, lo[2] + c2 * cell);
-  }
+  } }
   const vid = new Int32Array(nx * ny * nz).fill(-1), pos = [], idx = [];
   for (let l = 0; l < nz - 1; l++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     let m = 0, sx = 0, sy = 0, sz = 0, c = 0;
@@ -70,9 +73,9 @@ function sculpt(def) {
     if (s !== F[id(i, j + 1, l)] < 0) quad(vid[id(i - 1, j, l - 1)], vid[id(i - 1, j, l)], vid[id(i, j, l)], vid[id(i, j, l - 1)], !s);
     if (s !== F[id(i, j, l + 1)] < 0) quad(vid[id(i - 1, j - 1, l)], vid[id(i, j - 1, l)], vid[id(i, j, l)], vid[id(i - 1, j, l)], !s);
   }
-  const names = Object.keys(def.bones), nv = pos.length / 3, tau = def.tau || cell * 1.6;
+  const names = Object.keys(def.bones), nv = pos.length / 3, tau = def.tau || cell0 * 1.6;
   const nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), ex = new Float32Array(nv * 2), si = new Uint16Array(nv * 4), sw = new Float32Array(nv * 4);
-  const cols = def.colors.map(c => new THREE.Color(c)), e = cell * 0.5, w = new Float32Array(names.length), tmp = new THREE.Color();
+  const cols = def.colors.map(c => new THREE.Color(c)), e = cell0 * 0.5, w = new Float32Array(names.length), tmp = new THREE.Color();
   const surface = (o, d) => {
     const v = V3(...d).normalize(); let t = 0;
     for (let i = 0; i < 40; i++) { const q = sculptDist(P, k, o[0] + v.x * t, o[1] + v.y * t, o[2] + v.z * t); if (q > -0.001) break; t += Math.max(-q * 0.8, 0.002); }
@@ -80,6 +83,7 @@ function sculpt(def) {
   };
   const E = def.eyes, eye = surface(E.o, E.d).p;
   for (let i = 0; i < nv; i++) {
+    if (i % 64 === 0) yield;
     let x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], gx, gy, gz;
     for (let it = 0; it < 2; it++) {
       gx = sculptDist(P, k, x + e, y, z) - sculptDist(P, k, x - e, y, z);
@@ -112,6 +116,20 @@ function sculpt(def) {
   g.setIndex(idx); g.boundingSphere = new THREE.Sphere(V3(0, 1, 0), 4);
   // busca la superficie desde un punto en una dirección, para pegar ojos, cuernos y rocas
   g.userData.surface = surface;
+  return g;
+}
+
+// Misma forma con otros colores (los guardianes comparten cuerpo con el viajero).
+function recolor(src, def) {
+  const P = mirror(def.pieces), cols = def.colors.map(c => new THREE.Color(c)), g = new THREE.BufferGeometry(), pos = src.attributes.position.array, col = new Float32Array(pos.length), ds = new Float32Array(P.length);
+  Object.assign(g.attributes, src.attributes); g.setIndex(src.index); g.boundingSphere = src.boundingSphere; g.userData = src.userData;
+  for (let i = 0; i < pos.length; i += 3) {
+    const x = pos[i], y = pos[i + 1], z = pos[i + 2]; let min = 1e9, tot = 0, R = 0, G = 0, B = 0;
+    P.forEach((o, q) => { ds[q] = pieceDist(o, x, y, z); if (ds[q] < min) min = ds[q]; });
+    P.forEach((o, q) => { const a = Math.exp(-(ds[q] - min) / def.tau); if (a < 0.002) return; const c = cols[o.c || 0]; tot += a; R += a * c.r; G += a * c.g; B += a * c.b; });
+    const n = (0.8 + 0.4 * noise(x * 14 + 50, y * 14 + z * 9 + 50)) / tot; col[i] = R * n; col[i + 1] = G * n; col[i + 2] = B * n;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
 
@@ -311,9 +329,9 @@ function furMaterial(u, shell, def) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: def.cloth ? 0.95 : 0.82 });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, u, { uTime, uNoise: { value: noiseTex } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + (shell ? 'attribute float aS;' : '') + FUR_V)
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + (shell ? 'attribute float aS;uniform float uN;' : '') + FUR_V)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      vP=position;vEx=aEx;vS=${shell ? 'aS' : '0.'};
+      vP=position;vEx=aEx;vS=${shell ? '(uN-aS)/uN' : '0.'}; // la capa de afuera va primero: tapa a las demás y ahorra pintarlas
       vec3 comb=vec3(0.,-.55,-.75);comb-=normal*dot(comb,normal);
       transformed+=(normal*vS+comb*vS*vS*.75)*aEx.x*uLen+aEx.x*vS*vS*vec3(sin(uTime*2.1+position.z*7.),0.,cos(uTime*1.7+position.y*7.))*(.12+aEx.y*.4);`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -355,21 +373,63 @@ function eyeTexture(c, slit) {
 }
 
 // ---------- criatura lista para usarse ----------
-const cache = {};
+const cache = {}, MAX_SHELLS = 28, LOW = 0.62;
+// Pelaje: el cuerpo con menos triángulos, sin las zonas lampiñas, repetido una vez por capa.
+function furGeometry(lo) {
+  const ix = lo.index.array, ex = lo.attributes.aEx.array, keep = [], g = new THREE.InstancedBufferGeometry();
+  for (let i = 0; i < ix.length; i += 3) if (ex[ix[i] * 2] >= 0.004 || ex[ix[i + 1] * 2] >= 0.004 || ex[ix[i + 2] * 2] >= 0.004) keep.push(ix[i], ix[i + 1], ix[i + 2]);
+  Object.assign(g.attributes, lo.attributes); g.setIndex(keep); g.boundingSphere = lo.boundingSphere;
+  g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHELLS).map((_, i) => i), 1));
+  return g;
+}
+let human0 = null;
+function* preparing(id) {
+  const def = BODIES[id].make(), human = def.kind === 'human';
+  if (human && human0) return { def, geo: recolor(human0.geo, def), lo: recolor(human0.lo, def) };
+  const o = { def, geo: yield* sculpt(def), lo: yield* sculpt(def, LOW) };
+  if (human) human0 = o; else if (def.fur > 0.015) o.fur = furGeometry(o.lo);
+  return o;
+}
+const jobs = new Map();
+export const isReady = id => !!cache[id];
 export function prepare(id) {
-  if (!cache[id]) { const def = BODIES[id].make(); cache[id] = { def, geo: sculpt(def) }; }
+  if (!cache[id]) { const g = jobs.get(id) || preparing(id); let s; do s = g.next(); while (!s.done); jobs.delete(id); cache[id] = s.value; }
   return cache[id];
 }
+// Prepara especies por adelantado, unos milisegundos por cuadro.
+export const warm = id => { if (!cache[id] && !jobs.has(id)) jobs.set(id, preparing(id)); };
+export function stepWarm(ms) {
+  const end = performance.now() + ms;
+  for (const [id, g] of jobs) while (true) { const s = g.next(); if (s.done) { jobs.delete(id); cache[id] = s.value; break; } if (performance.now() > end) return; }
+}
+// Junta ojos, garras, hojas, placas y cuernos en una sola malla por material, pegada a los huesos.
+function bakeExtras(c, names) {
+  const groups = new Map(), p = V3(), skip = new Set(c.lids);
+  for (const m of c.extras) {
+    if (skip.has(m)) continue;
+    const t = m.material, key = [t.type, t.side, t.flatShading, t.transparent, t.opacity, t.roughness, t.metalness, t.clearcoat, t.color.getHex(), t.emissive.getHex(), t.emissiveIntensity, t.customProgramCacheKey()].join();
+    const src = m.geometry, g = new THREE.BufferGeometry(), n = src.attributes.position.count, bone = names.indexOf(m.parent.name);
+    g.setAttribute('position', src.attributes.position.clone()); g.setAttribute('normal', src.attributes.normal.clone());
+    g.setIndex(src.index ? [...src.index.array] : Array.from({ length: n }, (_, i) => i));
+    m.updateMatrix(); g.applyMatrix4(m.matrix); g.translate(...p.fromArray(m.parent.userData.p));
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4); for (let i = 0; i < n; i++) { si[i * 4] = bone; sw[i * 4] = 1; }
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    if (!groups.has(key)) groups.set(key, { mat: t, list: [] }); groups.get(key).list.push(g);
+  }
+  return { merged: [...groups.values()].map(o => ({ mat: o.mat, geo: mergeGeometries(o.list) })), eyes: c.lids.map(m => ({ geo: m.geometry, mat: m.material, p: m.position.clone(), ry: m.rotation.y })) };
+}
+const SPHERE = new THREE.Sphere(V3(0, 0.85, 0), 2.4);
 const UP = V3(0, 1, 0);
 export class Creature {
-  constructor(id, glow = '#ff6a1a', shells = SHELLS) {
-    const { def, geo } = prepare(id);
+  constructor(id, glow = '#ff6a1a', shells = 0) { // shells: capas fijas; 0 = las que mande la calidad
+    const base = prepare(id), { def, geo } = base;
     this.id = id; this.def = def; this.geo = geo; this.size = BODIES[id].size;
     this.group = new THREE.Group(); this.inner = new THREE.Group(); this.group.add(this.inner);
     const natural = def.kind === 'human' ? 1 : def.at.D[1] + def.at.hr;
     this.scale = this.size * (def.kind === 'human' ? 1 : 0.72 / natural); this.inner.scale.setScalar(this.scale);
     this.height = natural * this.scale; this.length = (def.at?.L || 0.4) * this.scale;
-    this.u = { uGlow: { value: new THREE.Color(glow) }, uFlash: { value: new THREE.Color(1, 1, 1) }, uFlashA: { value: 0 }, uDis: { value: 0 }, uLen: { value: 1 }, uDen: { value: 92 } };
+    this.u = { uGlow: { value: new THREE.Color(glow) }, uFlash: { value: new THREE.Color(1, 1, 1) }, uFlashA: { value: 0 }, uDis: { value: 0 }, uLen: { value: 1 }, uDen: { value: 92 }, uN: { value: 1 } };
+    this.shells = shells; this.lod = 0; this.base = base;
     this.bones = {}; const list = [];
     for (const [n, b] of Object.entries(def.bones)) {
       const o = new THREE.Bone(); o.name = n; const q = b.parent ? def.bones[b.parent].p : [0, 0, 0];
@@ -380,15 +440,16 @@ export class Creature {
     const inv = list.map(b => new THREE.Matrix4().makeTranslation(-b.userData.p[0], -b.userData.p[1], -b.userData.p[2]));
     this.skeleton = new THREE.Skeleton(list, inv);
     this.skin = new THREE.SkinnedMesh(geo, furMaterial(this.u, false, def)); this.skin.castShadow = this.skin.receiveShadow = true;
-    this.extras = [];
+    this.extras = []; const names = list.map(o => o.name);
+    if (!base.parts) { this.face(); BODIES[id].deco?.(this); base.parts = bakeExtras(this, names); this.extras.forEach(m => m.removeFromParent()); this.extras = []; }
     const meshes = [this.skin];
-    if (def.fur > 0.015) {
-      const g = new THREE.InstancedBufferGeometry(); Object.assign(g.attributes, geo.attributes); g.setIndex(geo.index);
-      g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(shells).map((_, i) => (i + 1) / shells), 1)); g.instanceCount = shells; g.boundingSphere = geo.boundingSphere;
-      this.fur = new THREE.SkinnedMesh(g, furMaterial(this.u, true, def)); this.fur.receiveShadow = true; meshes.push(this.fur);
+    if (base.fur) {
+      const g = base.fur, f = this.fur = new THREE.SkinnedMesh(g, furMaterial(this.u, true, def)); f.receiveShadow = true; meshes.push(f);
+      f.onBeforeRender = () => { const n = this.shells || SHELLS; g.instanceCount = this.u.uN.value = Math.min(MAX_SHELLS, this.lod === 0 ? n : this.lod === 1 ? Math.ceil(n * 0.5) : 5); };
     }
-    for (const m of meshes) { m.frustumCulled = false; m.bind(this.skeleton, new THREE.Matrix4()); this.inner.add(m); }
-    this.face(); BODIES[id].deco?.(this);
+    for (const o of base.parts.merged) { const m = new THREE.SkinnedMesh(o.geo, o.mat); m.castShadow = true; this.extras.push(m); meshes.push(m); }
+    for (const m of meshes) { m.boundingSphere = SPHERE; m.bind(this.skeleton, new THREE.Matrix4()); this.inner.add(m); }
+    this.lids = base.parts.eyes.map(o => { const m = new THREE.Mesh(o.geo, o.mat); m.position.copy(o.p); m.rotation.y = o.ry; this.bones.head.add(m); this.extras.push(m); return m; });
     this.t = Math.random() * 10; this.walk = 0; this.speed = 0; this.act = null; this.lunge = 0;
   }
   attach(bone, mesh, p, dir) {
@@ -426,7 +487,8 @@ export class Creature {
       }
     }
   }
-  setShellCount(n) { if (this.fur) { this.fur.visible = n > 0; this.fur.geometry.instanceCount = Math.min(n, this.fur.geometry.attributes.aS.count); } }
+  // Detalle según la distancia: 0 cerca, 1 media, 2 lejos
+  detail(l) { if (l === this.lod) return; this.lod = l; this.skin.geometry = l ? this.base.lo : this.geo; }
   // animación por fórmulas: respira, camina, parpadea, embiste
   update(dt, speed = 0) {
     this.t += dt; this.speed += (speed - this.speed) * Math.min(1, dt * 8);
@@ -466,7 +528,7 @@ export class Creature {
   }
   dissolve(v) { this.u.uDis.value = v; for (const e of this.extras) e.visible = v < 0.35; }
   dispose() {
-    this.group.removeFromParent(); this.skin.material.dispose(); this.fur?.material.dispose(); this.fur?.geometry.attributes.aS && delete this.fur.geometry.attributes.aS;
+    this.group.removeFromParent(); this.skin.material.dispose(); this.fur?.material.dispose();
     this.skeleton.dispose();
   }
 }
