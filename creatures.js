@@ -110,7 +110,7 @@ export class Creature {
     }
     this.inner.add(this.bones.root); this.bones.root.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(list, list.map(b => new THREE.Matrix4().makeTranslation(-b.userData.p[0], -b.userData.p[1], -b.userData.p[2])));
-    this.extras = []; this.lids = []; this.t = Math.random() * 10; this.walk = 0; this.speed = 0; this.act = null; this.lunge = 0; this.sueno = 0;
+    this.extras = []; this.lids = []; this.t = Math.random() * 10; this.walk = 0; this.speed = 0; this.act = null; this.lunge = 0; this.sueno = 0; this.aire = this.planea = this.trepa = this.brazo = 0;
     if (listo[id]) this.vestir(listo[id]); else cargar(id).then(o => { if (!this.fin) this.vestir(o); }, () => {});
   }
   // pone la malla, el pelo y los ojos sobre el esqueleto
@@ -147,8 +147,13 @@ export class Creature {
       rot('foreL', -0.2 - run * 0.9 * w); rot('foreR', -0.2 - run * 0.9 * w);
       rot('body', 0.03 + run * 0.16 * w, Math.sin(p) * 0.06 * w); b.body.position.y = b.body.userData.r.y + br * 0.5 + Math.abs(Math.sin(p)) * 0.035 * w;
       rot('head', -run * 0.1 * w, Math.sin(t * 0.4) * 0.14 * (1 - w));
+      const A = this.aire, P = this.planea, T = this.trepa, E = this.brazo;
+      if (A > 0.01) { b.legL.rotation.x -= 0.55 * A * (1 - P); b.shinL.rotation.x += 0.9 * A * (1 - P * 0.6); b.legR.rotation.x += (0.25 + P * 0.15) * A; b.shinR.rotation.x += 0.5 * A; b.armL.rotation.z += 0.35 * A * (1 - P); b.armR.rotation.z -= 0.35 * A * (1 - P); }
+      if (P > 0.01) { b.armL.rotation.x = b.armR.rotation.x = -2.9 * P; b.armL.rotation.z = -0.22 * P; b.armR.rotation.z = 0.22 * P; b.foreL.rotation.x = b.foreR.rotation.x = -0.12; b.body.rotation.x += 0.22 * P; }
+      if (T > 0.01) { const m = Math.sin(this.t * 6); b.armL.rotation.x = (-2.3 - 0.5 * m) * T; b.armR.rotation.x = (-2.3 + 0.5 * m) * T; b.legL.rotation.x = (-0.7 + 0.45 * m) * T; b.legR.rotation.x = (-0.7 - 0.45 * m) * T; b.shinL.rotation.x = b.shinR.rotation.x = 0.8 * T; b.body.rotation.x += 0.2 * T; }
+      if (E > 0.01) { b.armL.rotation.x -= 1.0 * E; b.foreL.rotation.x -= 0.7 * E; b.armL.rotation.y = -0.5 * E; b.body.rotation.x += 0.12 * E; }
       rot('cape1', 0.05 + w * 0.22 + run * 0.4 * w + Math.sin(t * 1.7) * 0.025); rot('cape2', 0.03 + w * 0.2 + run * 0.35 * w + Math.sin(t * 2.3 + 1) * 0.05 + Math.sin(p * 2) * 0.05 * w);
-      return;
+      b.cape1.rotation.x += this.planea * 0.35 + this.aire * 0.25; return;
     }
     const pose = POSE[this.def.kind], down = min(1, abs(this.inner.rotation.z) / 1.35), bk = t % 4.3, cierre = max(down, bk > 4.08 ? 1 - abs(bk - 4.19) / 0.11 : 0); for (const e of this.lids) { e.visible = cierre > 0.05; e.rotation.x = -1.2 + cierre * 1.75; }
     this.u.uFlashA.value = Math.max(0, this.u.uFlashA.value - dt * 3.2);

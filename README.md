@@ -38,6 +38,8 @@ Para cerrarlo, pulsa `Ctrl + C` en la terminal.
 | --- | --- |
 | Moverse | `W` `A` `S` `D` o flechas |
 | Correr | `Mayús` mientras te mueves |
+| Saltar | `Espacio` |
+| Planear (con Capa de halcón) | Mantener `Espacio` en el aire |
 | Mirar alrededor | Arrastrar el ratón |
 | Acercar o alejar la cámara | Rueda del ratón |
 | Hablar, recoger, descansar | `E` o `Enter` |
@@ -54,6 +56,20 @@ Para cerrarlo, pulsa `Ctrl + C` en la terminal.
 | Volver a las opciones anteriores | `Esc` |
 
 En pantallas táctiles aparecen una palanca para moverse y un botón de menú.
+
+## Niveles y habilidades del viajero
+
+El viajero gana experiencia al pelear, vincular especies nuevas, descubrir lugares y recoger objetos. Cada nivel (hasta el 20) da un punto para el árbol de habilidades, en **Menú > Viajero**:
+
+- **Vínculo:** mejores sellos, menos sorpresas en el pasto y más experiencia para tus criaturas.
+- **Mando:** órdenes tuyas durante el combate (grito, escudo, flecha y golpe a dúo). No gastan el turno.
+- **Camino:** correr más, trepar, planear, ver más en el mapa y viajar entre lugares descubiertos.
+
+Las partidas guardadas antes de este cambio siguen funcionando y reciben niveles por lo que ya habías logrado. Las reglas están en `viajero.js`.
+
+## Modelos
+
+Las criaturas, las personas y el paisaje se esculpen con código en Blender (carpeta `arte/`) y se guardan ya listos en `modelos/`. El juego no necesita Blender. Para rehacer un modelo: instala `bpy`, `numpy` y `pillow` en Python y ejecuta `PYTHON=tu-python arte/todo.sh ascuin`. Para actualizar las medidas hay que hornear todos los modelos y ejecutar `arte/indice.py`.
 
 ## Partida guardada
 
@@ -75,9 +91,14 @@ En **Menú > Opciones > Gráficos**:
 | `index.html` | Página, estilos y paneles |
 | `game.js` | Exploración, combate, menús y guardado |
 | `data.js` | Criaturas, movimientos, objetos y rivales |
-| `creatures.js` | Escultura, pieles y animación; aves, mamíferos y personas |
-| `fauna.js` | Reptiles, peces, rayas, insectos y demás criaturas |
+| `viajero.js` | Niveles y árbol de habilidades del viajero |
+| `creatures.js` | Criaturas y personas: carga, pieles y ojos |
+| `poses.js` | Cómo se mueve cada tipo de animal |
+| `modelos.js`, `modelos/` | Modelos y texturas ya listos |
+| `arte/` | Esculturas en Blender (Python) de donde salen los modelos |
+| `herramientas/` | Simulador de dificultad |
 | `world.js` | Terreno, cielo, agua y vegetación |
 | `quality.js` | Niveles de gráficos y ajuste automático |
 | `quality.test.mjs` | Pruebas del ajuste automático (`node --test`) |
+| `viajero.test.mjs` | Pruebas de niveles y habilidades |
 | `sound.js` | Música y efectos de sonido |

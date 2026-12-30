@@ -85,3 +85,4 @@ if __name__ == '__main__':
     for id in sys.argv[2:]:
         c, piel, duras = SEC[id](); o = Obra(c, piel, duras, 16); hornea(o, dst, **c.o.get('horno', {}))
         if c.clase not in ('human', 'cosa'): y = c.huesos['head']['p']; f = f'/tmp/r{id}.png'; o.foto(f, 512, 512, yaw=.6, pitch=.12, zoom=1.0, spp=24, retrato=True); q = Image.open(f); b = q.getbbox(); m = max(b[2] - b[0], b[3] - b[1]) * 1.04; x, y_ = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2; q.crop((int(x - m / 2), int(y_ - m / 2), int(x + m / 2), int(y_ + m / 2))).resize((256, 256), Image.LANCZOS).save(f'{dst}/{id}-r.webp', quality=88)
+        if id == 'viajero': y = c.huesos['head']['p']; f = '/tmp/rviajero.png'; o.foto(f, 512, 512, yaw=.45, pitch=.05, zoom=3.1, centro=(0, y[1] + .02, 0), spp=32, retrato=True); Image.open(f).resize((256, 256), Image.LANCZOS).save(f'{dst}/viajero-r.webp', quality=88)

@@ -48,6 +48,8 @@ export const ZONES = [
   { x: 24, z: -62, r: 13, lv: [13, 16], sp: ['tempestro', 'noctalar', 'segalia', 'brumedusa'] },
 ];
 // Lugares por descubrir. Forman una cadena: desde cada uno se alcanza a ver el siguiente.
+// suelos altos a los que se llega trepando: x, z, radio y altura sobre el terreno
+export const PISOS = [{ x: 51, z: 45, r: 2.1, alto: 7.5, n: 'Atalaya del Halcón' }];
 export const LUGARES = [
   { id: 'mirador', n: 'Mirador Rojo', x: 27, z: 101, r: 8, t: 'Desde aquí se ve todo el valle: la torre, el arco y, al fondo, el alcázar.' },
   { id: 'atalaya', n: 'Atalaya del Halcón', x: 51, z: 45, r: 9, t: 'La almenara sigue encendida, aunque nadie recuerda quién la cuida.' },
@@ -58,7 +60,7 @@ export const LUGARES = [
 ];
 // piezas grandes: [modelo, x, z, giro, escala, choques en medidas del modelo [x, z, radio]]
 const PIEZAS = [
-  ['torre', 51, 45, 0.9, 12.5, [[0, 0, 0.26]]],
+  ['torre', 51, 45, 2.81, 12.5, [[0, 0, 0.26]]],
   ['arco', 26, 14, Math.atan2(36, -20), 5.6, [[-0.98, 0, 0.36], [1.02, 0, 0.36], [-1.33, 0.2, 0.3], [1.4, -0.2, 0.3]]],
   ['costillar', 6, -34, Math.atan2(-44, -20), 13, [...Array(7)].flatMap((_, i) => { const t = (i + 0.6) / 7.5, w = (0.24 + 0.12 * Math.sin(t * 2.83 + 0.2)) * 1.02, z = -0.55 + 1.2 * t; return i === 5 ? [[w, z, 0.035]] : [[w, z, 0.035], [-w, z, 0.035]]; })],
   ['craneo', -9, -30.5, 3.6, 5.5, [[0, -0.15, 0.3], [0, 0.35, 0.18], [0.5, -0.1, 0.12], [-0.5, -0.1, 0.12]]],
@@ -244,7 +246,7 @@ vec4 rx=texture2D(uNoise,w.zy*vec2(.05,.09)*rs),rz=texture2D(uNoise,w.xy*vec2(.0
   vec3 tp=mix(texture2D(uPc,up).rgb,texture2D(uPc,uq).rgb,mz),np=mix(texture2D(uPn,up).xyz,texture2D(uPn,uq).xyz,mz),nc=texture2D(uCn,uc).xyz;
   grass=tp*mix(vec3(.62,.72,.55),vec3(1.5,1.22,.85),clamp(a.r*.75+(b.g-.45)*.8,0.,1.));hP=np.z;
   dirt=texture2D(uCc,uc).rgb*mix(.62,1.12,b.g);hC=nc.z;
-  vec2 ur=(abs(n.x)>abs(n.z)?w.zy:w.xy)*.19;if(n.y>.8)ur=w.xz*.19;vec3 tr=texture2D(uRc,ur).rgb,nr3=texture2D(uRn,ur).xyz;
+  vec2 ur=(abs(n.x)>abs(n.z)?w.zy:w.xy)*.19;if(n.y>.8)ur=w.xz*.19;ur*=.62;vec2 ug=mat2(.8,.6,-.6,.8)*ur*2.9+.37;vec3 tr=mix(texture2D(uRc,ur).rgb,texture2D(uRc,ug).rgb,.5),nr3=mix(texture2D(uRn,ur).xyz,texture2D(uRn,ug).xyz,.5);
   rock=tr*(.55+.8*r.g)*mix(vec3(1.),vec3(1.5,.52,.33),red);
   #endif
   float rk=max(smoothstep(.2,.36,sl+(b.r-.5)*.22),1.-smoothstep(5.,10.,distance(w.xz,vec2(${VIEWPOINT.x.toFixed(1)},${VIEWPOINT.z.toFixed(1)}))+(b.g-.5)*7.));
@@ -267,7 +269,7 @@ vec4 rx=texture2D(uNoise,w.zy*vec2(.05,.09)*rs),rz=texture2D(uNoise,w.xy*vec2(.0
   float cs=smoothstep(.46,.62,texture2D(uNoise,w.xz*.0016+uTime*vec2(.0011,.0004)).g);col*=1.-.5*cs*smoothstep(130.,260.,L);
   gRough=mix(.95,.5,sand*.8);
   #ifdef CERCA
-  nb=mix(nb,(nr3.xy-.5)*2.4,rk);float ce=1.-smoothstep(18.,60.,distance(w,cameraPosition));
+  nb=mix(nb,(nr3.xy-.5)*1.7,rk);float ce=1.-smoothstep(18.,60.,distance(w,cameraPosition));
   gBump=vec3((c.r-.5)*.35,0.,(c.g-.5)*.35)+(abs(n.x)>abs(n.z)&&n.y<.8?vec3(0.,nb.y,nb.x):n.y<.8?vec3(nb,0.):vec3(nb.x,0.,nb.y))*1.25*ce;return col;
   #endif
   gBump=vec3((c.r-.5)+(r.g-.5)*rk*2.2+(b.b-.5),0.,(c.g-.5)+(r.b-.5)*rk*2.2+(b.a-.5))*mix(.55,.12,sn);

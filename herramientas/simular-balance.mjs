@@ -1,5 +1,6 @@
 // Simula partidas completas de Crestabruma sin gráficos y mide la dificultad.
-// Uso: node herramientas/simular-balance.mjs [partidas por inicial] [carpeta del juego]
+// Uso: node herramientas/simular-balance.mjs [partidas por inicial] [carpeta del juego] [--sin-viajero]
+// Con --sin-viajero quien juega nunca gasta sus puntos de habilidad.
 // Ejecuta las funciones de combate, experiencia, vínculo y evolución tomadas tal cual de game.js:
 // aquí solo se sustituyen los efectos visuales y las decisiones de quien juega.
 import { readFileSync } from 'node:fs';
@@ -7,9 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const RUNS = +(process.argv[2] || 1000);
-const DIR = process.argv[3] ? pathToFileURL(resolve(process.argv[3]) + '/') : new URL('../', import.meta.url);
+const DIR = process.argv[3] && process.argv[3] !== '--sin-viajero' ? pathToFileURL(resolve(process.argv[3]) + '/') : new URL('../', import.meta.url);
 const read = f => readFileSync(fileURLToPath(new URL(f, DIR)), 'utf8');
 const D = await import(new URL('data.js', DIR));
+const H = await import(new URL('viajero.js', DIR)), SIN = process.argv.includes('--sin-viajero');
 const { SPECIES, MOVES, RIVALS, BOSS, LOOT, ITEMS, eff } = D;
 const ZONES = new Function(`return ${/export const ZONES = (\[[\s\S]*?\n\]);/.exec(read('world.js'))[1]}`)();
 
@@ -22,7 +24,7 @@ function source(name) {
   let j = i + 1; while (!/^}/.test(lines[j])) j++;
   return lines.slice(i, j + 1).join('\n');
 }
-const RULES = ['rnd', 'clamp', 'mk', 'need', 'stat', 'maxHp', 'heal', 'alive', 'newGame', 'give', 'enter', 'battle', 'name', 'round', 'order', 'usableOn', 'useItem', 'swap', 'damage', 'strike', 'falls', 'reward', 'learn', 'bind', 'evolution'];
+const RULES = ['rnd', 'clamp', 'mk', 'need', 'stat', 'maxHp', 'heal', 'alive', 'newGame', 'give', 'enter', 'battle', 'name', 'round', 'order', 'usableOn', 'useItem', 'swap', 'damage', 'strike', 'falls', 'reward', 'learn', 'bind', 'evolution', 'sabe', 'quedan', 'mando'];
 // objeto comodín: acepta cualquier uso visual y no hace nada
 const dummy = () => new Proxy(function () {}, {
   get: (t, k) => k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? undefined : k in t && k !== 'name' && k !== 'length' ? t[k] : blank,
@@ -31,13 +33,14 @@ const dummy = () => new Proxy(function () {}, {
 const blank = new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : blank, set: () => true, apply: () => blank, construct: () => blank });
 function engine(random, choose) {
   const M = Object.create(Math, Object.fromEntries(Object.getOwnPropertyNames(Math).map(k => [k, { value: k === 'random' ? random : Math[k] }])));
-  const visual = ['wait', 'tween', 'say', 'fade', 'animate', 'faint', 'appear'], noop = ['show', 'cards', 'hud', 'save', 'toast', 'number', 'burst', 'ring', 'spark', 'snapCam', 'shotFace', 'toPos', 'top', 'sph', 'V3', 'typeColor', 'refreshFollower', 'explore', 'clearRoam', 'prepareSize', 'ground', 'arena'];
+  const visual = ['traer', 'wait', 'tween', 'say', 'fade', 'animate', 'faint', 'appear'], noop = ['warm', 'show', 'cards', 'hud', 'save', 'toast', 'number', 'burst', 'ring', 'spark', 'snapCam', 'shotFace', 'toPos', 'top', 'sph', 'V3', 'typeColor', 'refreshFollower', 'explore', 'clearRoam', 'prepareSize', 'ground', 'arena', 'heroEnCombate', 'cartel'];
   const code = `let S = null, B = null, busy, mode, camFn, follower = null, safe, enc, time = 0, shotWide, roam = [];
     ${visual.map(v => `const ${v} = async () => {};`).join('')} ${noop.map(v => `const ${v} = () => blank;`).join('')}
+    const { XP, nuevo, tiene, ganar, HABILIDADES, ORDENES } = D.H, crecer = xp => ganar(S.hero, xp);
     const { TYPES, MOVES, SPECIES, DEX, ITEMS, STATUS, RIVALS, BOSS, eff, learnset } = D, spawn = dummy;
     ${RULES.map(source).join('\n')}
     return { mk, stat, maxHp, heal, alive, newGame, give, battle, usableOn, useItem, name, set S(v) { S = v; }, get S() { return S; }, get B() { return B; } };`;
-  return new Function('Math', 'D', 'choose', 'dummy', 'blank', '$', 'snd', 'W', 'hero', 'pl', 'view', 'fx', 'THREE', code)(M, D, choose, dummy, blank, () => blank, blank, blank, blank, blank, blank, blank, blank);
+  return new Function('Math', 'D', 'choose', 'dummy', 'blank', '$', 'snd', 'W', 'hero', 'pl', 'view', 'fx', 'THREE', code)(M, { ...D, H }, choose, dummy, blank, () => blank, blank, blank, blank, blank, blank, blank, blank);
 }
 const rng = s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -72,9 +75,16 @@ async function playthrough(starter, prof, seed) {
       const items = ['tonico', 'tonicomayor', 'esencia'].filter(i => S.bag[i]), it = serious && S.bag.tonicomayor ? 'tonicomayor' : S.bag.tonico ? 'tonico' : null;
       if (it && (prof.smart || serious && R() < 0.5) && !(B.healed >= 6)) { B.healed = (B.healed || 0) + 1; return [2, items.indexOf(it), S.party.filter(c => G.usableOn(it, c)).indexOf(me)]; }
     }
+    const orden = ordenar(me, foe, k, serious); if (orden) return orden;
     let i = me.m.indexOf(best(me, foe)); if (!prof.smart && R() < 0.4) i = -1;
     if (i < 0) { const L = me.m.map((m, j) => j).filter(j => me.m[j].u > 0); if (!L.length) return [0]; i = L[R() * L.length | 0]; }
     return [0, i];
+  };
+  // órdenes del viajero: el escudo al empezar, el golpe a dúo con un ataque eficaz, el grito al quedar con media vida
+  const ordenar = (me, foe, k, serious) => {
+    const B = G.B; if (!serious || B.mandado || !prof.smart && R() < 0.5) return null; const L = H.ORDENES.filter(o => H.tiene(G.S.hero, o)), queda = o => L.includes(o) && (B.orden[o] || 0) < (H.tiene(G.S.hero, 'aliento2') ? 2 : 1);
+    const o = queda('animo') && k < 0.55 ? 'animo' : queda('flecha') && foe.hp / G.maxHp(foe) > 0.4 ? 'flecha' : queda('duo') ? 'duo' : queda('escudo') ? 'escudo' : null;
+    return o && [B.rival || B.boss ? 4 : 5, L.indexOf(o)];
   };
   const L2 = me => G.alive().filter(c => c !== me);
   const choose = async (list, back) => {
@@ -88,7 +98,9 @@ async function playthrough(starter, prof, seed) {
     throw new Error('Decisión no prevista: ' + list.map(x => x.t));
   };
   const G = engine(R, choose), S = G.newGame(); G.S = S; S.party.push(G.mk(starter, 5));
-  const out = { stages: [], done: false, lost: 0 }, rest = () => [...S.party, ...S.box].forEach(G.heal);
+  const out = { stages: [], done: false, lost: 0 }, rest = () => { crece(); [...S.party, ...S.box].forEach(G.heal); };
+  // gasta los puntos del viajero alternando combate y vínculo
+  const crece = () => { if (!SIN) for (let k; (k = ['animo', 'serena', 'escudo', 'flecha', 'zorro', 'duo', 'recuerdo', 'maestria', 'aliento2'].find(q => !H.traba(S.hero, q)));) H.aprender(S.hero, k); };
   const wild = async leg => {
     const z = ZONES[LEGS[leg].z[R() * LEGS[leg].z.length | 0]], w = G.mk(z.sp[R() * z.sp.length | 0], Math.round(z.lv[0] + R() * (z.lv[1] - z.lv[0])));
     if (S.party.reduce((s, c) => s + c.hp, 0) < S.party.reduce((s, c) => s + G.maxHp(c), 0) * 0.5 || S.party[0].hp < G.maxHp(S.party[0]) * 0.5) rest(); // vuelve al fuego
@@ -96,12 +108,13 @@ async function playthrough(starter, prof, seed) {
     if (!await G.battle({ wild: w })) out.lost++; want = null;
   };
   for (let leg = 0; leg < 4; leg++) {
-    for (const i of LEGS[leg].loot) if (prof.smart || i % 2 === 0) { S.loot[i] = 1; G.give(LOOT[i][2], LOOT[i][3]); }
+    for (const i of LEGS[leg].loot) if (prof.smart || i % 2 === 0) { S.loot[i] = 1; H.ganar(S.hero, H.XP.objeto); G.give(LOOT[i][2], LOOT[i][3]); }
+    H.ganar(S.hero, H.XP.lugar * Math.min(2, prof.fights / 4 | 0)); // lugares descubiertos en el tramo
     for (let f = 0; f < prof.fights; f++) await wild(leg);
     const st = { tries: 0, won: false }; out.stages.push(st);
     while (st.tries < MAX_TRIES && !st.won) {
       rest(); S.party.sort((a, b) => b.lv - a.lv); st.tries++;
-      const lv = S.party.map(c => c.lv); if (st.tries === 1) { st.lead = lv[0]; st.avg = lv.reduce((a, b) => a + b) / lv.length; st.size = lv.length; }
+      const lv = S.party.map(c => c.lv); if (st.tries === 1) { st.lead = lv[0]; st.hero = S.hero.lv; st.avg = lv.reduce((a, b) => a + b) / lv.length; st.size = lv.length; }
       st.won = await G.battle(leg < 3 ? { rival: RIVALS[leg] } : { wild: G.mk(BOSS.sp, BOSS.lv), boss: true });
       if (st.tries === 1) { st.first = st.won; st.left = S.party.reduce((s, c) => s + c.hp / G.maxHp(c), 0) / S.party.length; }
       if (!st.won) for (let f = 0; f < 2; f++) await wild(leg); // tras perder, dos combates más y revancha
@@ -115,9 +128,9 @@ async function playthrough(starter, prof, seed) {
 const pct = x => `${Math.round(x * 100)} %`, mean = a => a.reduce((s, x) => s + x, 0) / a.length, q = (a, p) => a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * p)];
 const STAGES = [...RIVALS.map(r => r.n.split(',')[0]), 'Cervastro'];
 for (const p of Object.values(PROFILES)) {
-  console.log(`\n### ${p.n}\n\n| Inicial | Rival | Gana al primer intento | Nivel del líder (P10–mediana–P90) | Nivel medio del equipo | Vida restante al ganar | Intentos (media / P90) | Termina la historia |\n|---|---|---|---|---|---|---|---|`);
+  console.log(`\n### ${p.n}\n\n| Inicial | Rival | Gana al primer intento | Nivel del líder (P10–mediana–P90) | Nivel medio del equipo | Vida restante al ganar | Intentos (media / P90) | Termina la historia | Nivel del viajero |\n|---|---|---|---|---|---|---|---|---|`);
   for (const s of ['ascuin', 'nevisco', 'brotejo']) {
     const runs = []; for (let i = 0; i < RUNS; i++) runs.push(await playthrough(s, p, i * 7919 + 17));
-    STAGES.forEach((n, i) => { const a = runs.map(r => r.stages[i]).filter(Boolean), w = a.filter(x => x.first); console.log(`| ${SPECIES[s].n} | ${n} | ${pct(w.length / a.length)} | ${q(a.map(x => x.lead), 0.1)}–${q(a.map(x => x.lead), 0.5)}–${q(a.map(x => x.lead), 0.9)} | ${mean(a.map(x => x.avg)).toFixed(1)} | ${w.length ? pct(mean(w.map(x => x.left))) : '–'} | ${mean(a.map(x => x.tries)).toFixed(1)} / ${q(a.map(x => x.tries), 0.9)} | ${i === 3 ? pct(runs.filter(r => r.done).length / RUNS) : ''} |`); });
+    STAGES.forEach((n, i) => { const a = runs.map(r => r.stages[i]).filter(Boolean), w = a.filter(x => x.first); console.log(`| ${SPECIES[s].n} | ${n} | ${pct(w.length / a.length)} | ${q(a.map(x => x.lead), 0.1)}–${q(a.map(x => x.lead), 0.5)}–${q(a.map(x => x.lead), 0.9)} | ${mean(a.map(x => x.avg)).toFixed(1)} | ${w.length ? pct(mean(w.map(x => x.left))) : '–'} | ${mean(a.map(x => x.tries)).toFixed(1)} / ${q(a.map(x => x.tries), 0.9)} | ${i === 3 ? pct(runs.filter(r => r.done).length / RUNS) : ''} | ${mean(a.map(x => x.hero)).toFixed(1)} |`); });
   }
 }

@@ -42,8 +42,7 @@ def arco():
     """Puente natural de roca sobre el camino."""
     c = cosa('arco', .016, .12, 2200, 1024); P = [(-1.0, -.1, 0), (-.95, .5, .05), (-.55, 1.0, .03), (0, 1.13, 0), (.5, 1.02, -.03), (.92, .55, 0), (1.05, -.1, .05)]; R = [.4, .31, .27, .2, .22, .3, .42]
     for i in range(6): c.p('root', P[i], P[i + 1], R[i], R[i + 1], e=(1, 1, 1.15), z='piedra')
-    c.p('root', (-1.35, 0, .2), (-1.3, .5, .15), .33, .22, z='piedra'); c.p('root', (1.4, 0, -.2), (1.4, .35, -.2), .34, .24, z='piedra'); r = np.random.RandomState(4)
-    for i in range(16): t = i % 6; p = A(*P[t]) * .5 + A(*P[t + 1]) * .5; d = A(r.rand() - .5, r.rand() - .3, r.rand() - .5); d /= np.linalg.norm(d); c.p('root', p + d * (.16 + .88 * min(R[t], R[t + 1])), r=.2, menos=True, k=.06)
+    c.p('root', (-1.35, 0, .2), (-1.3, .5, .15), .33, .22, z='piedra'); c.p('root', (1.4, 0, -.2), (1.4, .35, -.2), .34, .24, z='piedra')
     return c, piedra('#5f554a', '#b8a78f', 2.6), {}
 @especie
 def menhir():
