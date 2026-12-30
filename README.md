@@ -1,6 +1,6 @@
 # Crestabruma
 
-Juego de rol 3D para el navegador, en español. Exploras un valle al atardecer, peleas por turnos, vinculas criaturas salvajes y juntas los tres emblemas que abren las ruinas del Cervastro.
+Juego de rol 3D para el navegador, en español. Exploras un valle inmenso, peleas por turnos, vinculas criaturas salvajes y juntas los tres emblemas que abren las ruinas del Cervastro.
 
 ## Cómo abrirlo en tu computadora
 
@@ -75,7 +75,8 @@ En **Menú > Opciones > Gráficos**:
 | `index.html` | Página, estilos y paneles |
 | `game.js` | Exploración, combate, menús y guardado |
 | `data.js` | Criaturas, movimientos, objetos y rivales |
-| `creatures.js` | Modelos 3D y animación de las criaturas |
+| `creatures.js` | Escultura, pieles y animación; aves, mamíferos y personas |
+| `fauna.js` | Reptiles, peces, rayas, insectos y demás criaturas |
 | `world.js` | Terreno, cielo, agua y vegetación |
 | `quality.js` | Niveles de gráficos y ajuste automático |
 | `quality.test.mjs` | Pruebas del ajuste automático (`node --test`) |

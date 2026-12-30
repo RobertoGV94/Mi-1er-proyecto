@@ -27,44 +27,57 @@ const GRASS_PATCH = 56;
 const renderer = new THREE.WebGLRenderer({ canvas: $('#c'), powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-const scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(0xffffff, 0.0058);
-const cam = new THREE.PerspectiveCamera(52, 1, 0.08, 1600);
-const sun = new THREE.DirectionalLight(0xffa668, 4.4); sun.castShadow = true;
+const scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(0xffffff, 0.00095);
+const cam = new THREE.PerspectiveCamera(52, 1, 0.1, 2600);
+const sun = new THREE.DirectionalLight(0xfff0d8, 4.1); sun.castShadow = true;
 Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 170 }); sun.shadow.normalBias = 0.05; sun.shadow.bias = -0.0004;
-const fill = new THREE.DirectionalLight(0xffd9b8, 0); const fx = new THREE.PointLight(0xffffff, 0, 18, 1.6);
+const fill = new THREE.DirectionalLight(0xdfe8f5, 0); const fx = new THREE.PointLight(0xffffff, 0, 18, 1.6);
 scene.add(sun, sun.target, fill, fill.target, fx);
 
 // La escena se dibuja con bordes suavizados una sola vez; los efectos posteriores usan imágenes simples.
 const FS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 class ScenePass extends Pass {
   constructor() {
-    super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: cfg.aa });
+    super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: cfg.aa, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
+    const small = () => new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }), LZ = 'uniform vec4 uP;uniform sampler2D tDepth;varying vec2 u;float zl(vec2 p){return uP.x/(uP.y-texture2D(tDepth,p).r);}', uP = { value: new THREE.Vector4() }, tDepth = { value: this.rt.depthTexture };
+    this.ao2 = small(); this.ao = small(); const pass = (uniforms, fragmentShader) => new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { uP, tDepth, ...uniforms }, vertexShader: FS, fragmentShader: LZ + fragmentShader }));
+    // compara cada punto con pares opuestos de vecinos: así una pendiente lisa no se oscurece
+    this.aoQ = pass({}, `void main(){float z=zl(u),o=0.;if(z<60.){vec2 g=floor(mod(gl_FragCoord.xy,4.));float a=(g.x*4.+g.y+.5)/16.*3.1416+mod(g.x*7.+g.y*3.,16.)*.7;for(int i=0;i<6;i++){float f=(float(i)+.5+mod(g.x+g.y*2.,4.)*.2)/6.5;a+=2.4;vec2 d=vec2(cos(a),sin(a))*f*min(.6*uP.z/z,.09);d.x*=uP.w;float a1=z-zl(u+d),a2=z-zl(u-d),q=(a1*(1.-smoothstep(.25,.6,a1))+a2*(1.-smoothstep(.25,.6,a2)))*.5;o+=smoothstep(.012+z*.004,.2+z*.01,q);}o=min(o/6.*1.7,.62)*(1.-smoothstep(28.,60.,z));}gl_FragColor=vec4(1.-o);}`);
+    this.blQ = pass({ tA: { value: this.ao.texture }, uS: { value: new THREE.Vector2() } }, 'uniform sampler2D tA;uniform vec2 uS;void main(){float z=zl(u),s=0.,w=0.;for(int x=-2;x<2;x++)for(int y=-2;y<2;y++){vec2 p=u+(vec2(x,y)+.5)*uS;float k=1./(1.+30.*abs(zl(p)-z)/z*3.);s+=texture2D(tA,p).r*k;w+=k;}gl_FragColor=vec4(s/w);}');
     // quita píxeles inválidos antes del resplandor, para que no aparezcan destellos blancos
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tDiffuse: { value: this.rt.texture } }, vertexShader: FS, fragmentShader: 'varying vec2 u;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,u).rgb;bool ok=c.r>=0.&&c.g>=0.&&c.b>=0.&&c.r<200.&&c.g<200.&&c.b<200.;gl_FragColor=vec4(ok?min(c,vec3(12.)):vec3(.2),1.);}' }));
   }
-  setSize(w, h) { this.rt.setSize(w, h); }
+  setSize(w, h) { this.rt.setSize(w, h); this.ao.setSize(w >> 1, h >> 1); this.ao2.setSize(w >> 1, h >> 1); }
   setSamples(n) { if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); } }
-  render(r, write, read) { r.setRenderTarget(this.rt); r.render(scene, cam); r.setRenderTarget(read); this.quad.render(r); }
+  render(r, write, read) {
+    r.setRenderTarget(this.rt); r.render(scene, cam);
+    if (cfg.rays) { // sombra de contacto a media resolución: calcular y suavizar
+      const n = cam.near, f = cam.far, k = f / (f - n), u = this.aoQ.material.uniforms, sh = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false; u.uP.value.set(n * k, k, 0.5 / Math.tan(cam.fov * Math.PI / 360), 1 / cam.aspect);
+      r.setRenderTarget(this.ao); this.aoQ.render(r); this.blQ.material.uniforms.uS.value.set(1 / this.ao.width, 1 / this.ao.height); r.setRenderTarget(this.ao2); this.blQ.render(r); r.shadowMap.autoUpdate = sh;
+    }
+    r.setRenderTarget(read); this.quad.render(r);
+  }
 }
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false })), scenePass = new ScenePass();
 composer.addPass(scenePass);
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector3() }, uRays: { value: 1 }, uT: { value: 0 }, uV: { value: 1 } },
+  uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector3() }, uRays: { value: 1 }, uT: { value: 0 }, uV: { value: 1 }, tAO: { value: null }, uAO: { value: 1 } },
   vertexShader: FS,
-  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform vec3 uSun;uniform float uRays,uT,uV;
+  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform vec3 uSun;uniform float uRays,uT,uV,uAO;uniform sampler2D tAO;
     float h(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}
-    void main(){vec3 c=texture2D(tDiffuse,u).rgb;
+    void main(){vec3 c=texture2D(tDiffuse,u).rgb;if(uAO>.5)c*=texture2D(tAO,u).r;
       if(uSun.z>.01&&uRays>.5){vec2 d=(uSun.xy-u)/22.;vec2 p=u+d*h(u+fract(uT))*1.;vec3 r=vec3(0.);float w=1.;
         for(int i=0;i<20;i++){vec3 s=texture2D(tDiffuse,p).rgb;r+=min(max(s-1.25,0.),vec3(4.))*w;w*=.965;p+=d;}
         c+=r*.011*uSun.z;}
-      float l=dot(c,vec3(.3,.55,.15));c=mix(c,c*vec3(.93,.98,1.12),smoothstep(.35,.0,l)*.7);c=mix(vec3(l),c,1.08);
+      float l=dot(c,vec3(.3,.55,.15));c=mix(c,c*vec3(.95,.99,1.08),smoothstep(.35,.0,l)*.6);c=mix(vec3(l),c,1.1);
       c*=1.-uV*.42*smoothstep(.35,.95,length((u-.5)*vec2(1.15,1.)));
       c+=(h(u*913.+fract(uT)*7.)-.5)*.016*(.4+l);gl_FragColor=vec4(max(c,0.),1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
 });
-const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.6, 1.15);
+grade.uniforms.tAO.value = scenePass.ao2.texture;
+const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.2, 0.55, 1.35);
 composer.addPass(bloom); composer.addPass(grade); // el último paso también ajusta tono y color
 function resize() {
   const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 2) * cfg.px, k = Math.min(r, 2560 / Math.max(w, 1));
@@ -77,7 +90,7 @@ function applyQuality() {
   cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q]; opts.step = auto.i; setShells(cfg.shells); grass?.setCount(cfg.grass);
   if (sun.shadow.mapSize.x !== cfg.shadow) { sun.shadow.mapSize.set(cfg.shadow, cfg.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
   sun.shadow.autoUpdate = cfg.every === 1; sun.shadow.needsUpdate = true;
-  scenePass.setSamples(cfg.aa); grade.uniforms.uRays.value = cfg.rays; resize(); store.set('crestabruma-opciones', opts);
+  scenePass.setSamples(cfg.aa); grade.uniforms.uRays.value = cfg.rays; grade.uniforms.uAO.value = cfg.rays; resize(); store.set('crestabruma-opciones', opts);
 }
 
 // ---------- partículas ----------
@@ -135,8 +148,8 @@ const ground = (o, x, z) => o.position.set(x, W.groundH(x, z), z);
 const shots = {};
 function portrait(id) {
   if (shots[id]) return shots[id];
-  const c = new Creature(id, typeColor(id), 16), s = new THREE.Scene(), n = 160; s.background = new THREE.Color(0x4a2f35); s.environment = scene.environment; s.environmentIntensity = 1.3; s.add(c.group);
-  const l = new THREE.DirectionalLight(0xffdfc0, 3), r = new THREE.DirectionalLight(0xff8a50, 4); l.position.set(2, 3, 4); r.position.set(-3, 2, -3); s.add(l, r); c.update(0.01); c.group.rotation.y = 0.5;
+  const c = new Creature(id, typeColor(id), 16), s = new THREE.Scene(), n = 160; s.background = new THREE.Color(0x3c5570); s.environment = scene.environment; s.environmentIntensity = 1.3; s.add(c.group);
+  const l = new THREE.DirectionalLight(0xfff2e0, 3.4), r = new THREE.DirectionalLight(0xbfd8ff, 3); l.position.set(2, 3, 4); r.position.set(-3, 2, -3); s.add(l, r); c.update(0.01); c.group.rotation.y = 0.5;
   const k = new THREE.PerspectiveCamera(30, 1, 0.05, 30), h = c.height, z = Math.max(h, c.length) * 1.05;
   const f = V3(0, h * 0.72, c.length * 0.42).applyAxisAngle(V3(0, 1, 0), 0.5); k.position.set(f.x, h * 0.85, f.z + z * 1.75); k.lookAt(f);
   const rt = new THREE.WebGLRenderTarget(n, n, { samples: 4, colorSpace: THREE.SRGBColorSpace }), px = new Uint8Array(n * n * 4), sh = renderer.shadowMap.enabled;
@@ -187,10 +200,10 @@ function spawnRoam() {
   const near = W.ZONES.filter(z => { const d = Math.hypot(z.x - pl.p.x, z.z - pl.p.z); return d < 62; });
   for (const z of near) {
     // prepara las especies de la zona poco a poco antes de que aparezcan, para no congelar la imagen
-    if (!z.sp.every(isReady)) { z.sp.forEach(warm); continue; }
+    z.sp.forEach(warm); const ready = z.sp.filter(isReady); if (!ready.length) continue;
     if (roam.length >= 5 || roam.filter(r => r.zone === z).length >= 2) continue;
     const a = rnd(6.28), d = rnd(z.r * 0.8), x = z.x + Math.cos(a) * d, y = z.z + Math.sin(a) * d; if (Math.hypot(x - pl.p.x, y - pl.p.z) < 13) continue;
-    const id = pick(z.sp), c = spawn(id); ground(c.group, x, y); roam.push({ id, c, zone: z, lv: Math.round(rnd(z.lv[0], z.lv[1])), tx: x, tz: y, w: rnd(3) }); return;
+    const id = pick(ready), c = spawn(id); ground(c.group, x, y); roam.push({ id, c, zone: z, lv: Math.round(rnd(z.lv[0], z.lv[1])), tx: x, tz: y, w: rnd(3) }); return;
   }
 }
 function clearRoam(r) { r.c.dispose(); roam.splice(roam.indexOf(r), 1); }
@@ -227,7 +240,7 @@ function explore(dt) {
   for (const r of [...roam]) {
     const g = r.c.group, dp = Math.hypot(g.position.x - pl.p.x, g.position.z - pl.p.z); if (dp > 78) { clearRoam(r); continue; }
     r.w -= dt; let v = 0; const dx = r.tx - g.position.x, dz = r.tz - g.position.z, d = Math.hypot(dx, dz);
-    if (d > 0.3 && r.w < 0) { v = r.c.def.kind === 'bird' ? 0.7 : 1.15; const x = g.position.x + dx / d * v * dt, z = g.position.z + dz / d * v * dt; ground(g, x, z); g.rotation.y = turn(g.rotation.y, Math.atan2(dx, dz), dt * 3); }
+    if (d > 0.3 && r.w < 0) { v = ({ bird: 0.7, caracol: 0.28, medusa: 0.5 })[r.c.def.kind] || (r.c.def.slow ? 0.5 : 1.15); const x = g.position.x + dx / d * v * dt, z = g.position.z + dz / d * v * dt; ground(g, x, z); g.rotation.y = turn(g.rotation.y, Math.atan2(dx, dz), dt * 3); }
     else if (r.w < -0.1) { r.w = rnd(1.5, 5); const a = rnd(6.28), q = rnd(r.zone.r * 0.85); r.tx = r.zone.x + Math.cos(a) * q; r.tz = r.zone.z + Math.sin(a) * q; }
     if (dp < 7 && r.w > 0) g.rotation.y = turn(g.rotation.y, Math.atan2(pl.p.x - g.position.x, pl.p.z - g.position.z), dt * 3);
     r.c.detail(dp < 14 * cfg.lod ? 0 : dp < 30 * cfg.lod ? 1 : 2); r.c.update(dt, v);
@@ -519,7 +532,7 @@ async function start(saved) {
     const id = picks[pi].id; S.party.push(mk(id, 5)); S.seen[id] = S.got[id] = 1; snd.play('win'); burst(top(picks[pi]), typeColor(id), 120, 4, 0.16, 1.2); show('#choose', false); await wait(1.1); await fade(1); picks.forEach(c => c.dispose()); picks = []; W.uClear.value.w = 0; hero.group.visible = true; camFn = null;
   }
   mode = 'explora'; busy = !saved; hero.group.visible = true; refreshFollower(); hud(); show('#hud', true); explore(0.001); snapCam(1); snd.music('valle'); $('#c').focus(); await fade(0);
-  if (!saved) { busy = true; await talk('Diario de viaje', ['Llegaste a Crestabruma al caer la tarde. El Cervastro, guardián del valle, lleva noches sin dormir.', 'Tres guardianes custodian los emblemas que abren las ruinas. Sigue el camino y busca a Ilda junto al lago.', 'En el pasto alto y rojizo viven criaturas salvajes. Debilítalas y usa un sello para vincularlas.']); busy = false; save(); }
+  if (!saved) { busy = true; await talk('Diario de viaje', ['Llegaste a Crestabruma con el día despejado. El Cervastro, guardián del valle, lleva noches sin dormir.', 'Tres guardianes custodian los emblemas que abren las ruinas. Sigue el camino y busca a Ilda junto al lago.', 'En el pasto alto y dorado viven criaturas salvajes: reptiles, insectos y hasta peces que nadan en la bruma. Debilítalas y usa un sello para vincularlas.']); busy = false; save(); }
 }
 function place() {
   pl.p.set(S.x, 0, S.z); pl.yaw = S.yaw || Math.PI; view.yaw = Math.PI; view.pitch = 0.12; npcs.forEach(n => n.c.dispose()); npcs = RIVALS.map(r => { const c = spawn(r.body); ground(c.group, r.x, r.z); c.group.rotation.y = r.face; return { r, c, x: r.x, z: r.z }; });
@@ -534,7 +547,7 @@ function update(dt) {
   time += dt; W.uTime.value = time; stepTimers(); if (!busy) stepWarm(4);
   if (mode === 'explora') explore(dt);
   if (B) { B.A?.update(dt); B.E?.update(dt); } picks.forEach(c => c.update(dt));
-  if (mode === 'titulo') { const a = time * 0.05; camPos.set(9.6 + Math.sin(a) * 0.6, W.groundH(9, 90) + 1.35, 89.5); camLook.set(6.4, W.groundH(9, 90) + 1.75, 76); title3d?.update(dt); }
+  if (mode === 'titulo') { const a = Math.sin(time * 0.12) * 0.35, v = W.VIEWPOINT, y = W.groundH(v.x, v.z - 0.9); camPos.set(v.x - 0.7 + a, y + 2.0, v.z + 3.6); camLook.set(v.x - 1.5 + a * 0.5, y + 1.42, v.z - 5); title3d?.update(dt); hero?.update(dt); }
   let f = 52; if (camFn) { const [p, l, v] = camFn(time), k = 1 - Math.exp(-dt * 5.5); camPos.lerp(p, k); camLook.lerp(l, k); f = v; }
   if (cam.aspect < 0.9) f *= 1.35; fov += (f - fov) * Math.min(1, dt * 6); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
   view.shake = Math.max(0, view.shake - dt * 0.7); { // corre el encuadre para que los paneles no tapen a las criaturas
@@ -542,7 +555,7 @@ function update(dt) {
     offX += (ox - offX) * Math.min(1, dt * 6); offY += (oy - offY) * Math.min(1, dt * 6); cam.setViewOffset(w, h, w * offX, h * offY, w, h);
   }
   cam.position.copy(camPos).add(sph(view.shake * 0.4)); cam.lookAt(camLook); cam.updateMatrixWorld();
-  const F = B ? V3(B.x, W.groundH(B.x, B.z), B.z) : mode === 'explora' ? pl.p : V3(W.CAMP.x, sites.fireY, W.CAMP.z + 5); W.uPlayer.value.copy(B || mode !== 'explora' ? V3(F.x, -50, F.z) : F);
+  const F = B ? V3(B.x, W.groundH(B.x, B.z), B.z) : mode === 'explora' ? pl.p : mode === 'titulo' ? V3(W.VIEWPOINT.x, W.groundH(W.VIEWPOINT.x, W.VIEWPOINT.z), W.VIEWPOINT.z) : V3(W.CAMP.x, sites.fireY, W.CAMP.z + 5); W.uPlayer.value.copy(B || mode !== 'explora' ? V3(F.x, -50, F.z) : F);
   const tx = 68 / sun.shadow.mapSize.x * 4; sun.target.position.set(Math.round(F.x / tx) * tx, F.y, Math.round(F.z / tx) * tx); sun.position.copy(sun.target.position).addScaledVector(W.SUN, 90);
   const near3 = B || mode === 'elige'; fill.intensity += ((near3 ? 1.35 : 0.45) - fill.intensity) * Math.min(1, dt * 3); fill.position.copy(camPos).add(V3(0, 3, 0)); fill.target.position.copy(camLook);
   sites.fire.intensity = 26 + Math.sin(time * 13) * 4 + Math.sin(time * 7.3) * 5; fireT -= dt;
@@ -571,7 +584,7 @@ async function boot(hot) {
   await step(() => W.buildSky(scene, renderer)); await step(() => W.buildTerrain(scene)); await step(() => W.buildWater(scene)); await step(() => { grass = W.buildGrass(scene, Q.alta.grass, GRASS_PATCH); }); await step(() => W.buildNature(scene)); await step(() => { sites = W.buildSites(scene); W.buildMotes(scene); drawMapBase(); });
   applyQuality(); await step(() => { hero = spawn('viajero'); hero.group.visible = false; });
   for (const id of ['ascuin', 'nevisco', 'brotejo', 'fraguardo']) await step(() => prepare(id));
-  await step(() => { title3d = spawn('fraguardo'); ground(title3d.group, 8.9, 84.6); title3d.group.rotation.y = -0.35; });
+  await step(() => { title3d = spawn('fraguardo'); ground(title3d.group, W.VIEWPOINT.x + 1.9, W.VIEWPOINT.z - 0.7); title3d.group.rotation.y = Math.PI - 0.55; ground(hero.group, W.VIEWPOINT.x, W.VIEWPOINT.z - 0.9); hero.group.rotation.y = Math.PI + 0.1; hero.group.visible = true; });
   const sv = validSave(store.get('crestabruma-partida')), nav = $('#tnav'); $('#load').hidden = true; nav.hidden = false; nav.innerHTML = `${sv ? '<button class="b main" id="go">Continuar</button><button class="b" id="new">Nueva partida</button>' : '<button class="b main" id="new">Empezar</button>'}`;
   if (sv) $('#go').onclick = () => start(sv); let sure = !sv; $('#new').onclick = e => { if (!sure) { sure = true; e.target.textContent = 'Se borrará tu partida. ¿Empezar de cero?'; return; } nav.querySelectorAll('button').forEach(b => { b.disabled = true; }); start(null); }; (sv ? $('#go') : $('#new')).focus();
   window.__listo = true; if (!window.__manual) requestAnimationFrame(t => { last = t; loop(t); });
