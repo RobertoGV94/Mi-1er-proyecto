@@ -5,9 +5,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import * as W from './world.js';
-import { Creature, prepare, setShells, warm, stepWarm, isReady } from './creatures.js';
+import { Creature, prepare, cargar, retrato, escala, setShells, setAniso, warm, isReady } from './creatures.js';
 import { Q, AutoQuality, STEPS, stepConfig } from './quality.js';
 import { TYPES, MOVES, SPECIES, DEX, ITEMS, STATUS, RIVALS, BOSS, LOOT, eff, learnset, beats } from './data.js';
+import { traerPaisaje } from './modelos.js';
 import { Sound } from './sound.js';
 
 const $ = s => document.querySelector(s), V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -144,20 +145,10 @@ const typeColor = id => TYPES[SPECIES[id].t].c;
 const spawn = (id, n) => { const c = new Creature(id, SPECIES[id] ? typeColor(id) : '#ff6a1a', n); scene.add(c.group); return c; };
 const ground = (o, x, z) => o.position.set(x, W.groundH(x, z), z);
 
-// retratos para los menús
-const shots = {};
-function portrait(id) {
-  if (shots[id]) return shots[id];
-  const c = new Creature(id, typeColor(id), 16), s = new THREE.Scene(), n = 160; s.background = new THREE.Color(0x3c5570); s.environment = scene.environment; s.environmentIntensity = 1.3; s.add(c.group);
-  const l = new THREE.DirectionalLight(0xfff2e0, 3.4), r = new THREE.DirectionalLight(0xbfd8ff, 3); l.position.set(2, 3, 4); r.position.set(-3, 2, -3); s.add(l, r); c.update(0.01); c.group.rotation.y = 0.5;
-  const k = new THREE.PerspectiveCamera(30, 1, 0.05, 30), h = c.height, z = Math.max(h, c.length) * 1.05;
-  const f = V3(0, h * 0.72, c.length * 0.42).applyAxisAngle(V3(0, 1, 0), 0.5); k.position.set(f.x, h * 0.85, f.z + z * 1.75); k.lookAt(f);
-  const rt = new THREE.WebGLRenderTarget(n, n, { samples: 4, colorSpace: THREE.SRGBColorSpace }), px = new Uint8Array(n * n * 4), sh = renderer.shadowMap.enabled;
-  renderer.setRenderTarget(rt); renderer.render(s, k); renderer.readRenderTargetPixels(rt, 0, 0, n, n, px); renderer.setRenderTarget(null); renderer.shadowMap.enabled = sh;
-  const cv = document.createElement('canvas'); cv.width = cv.height = n; const x = cv.getContext('2d'), im = x.createImageData(n, n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = (j * n + i) * 4, b = ((n - 1 - j) * n + i) * 4; for (let q = 0; q < 3; q++) im.data[a + q] = px[b + q]; im.data[a + 3] = 255; }
-  x.putImageData(im, 0, 0); c.dispose(); rt.dispose(); return shots[id] = cv.toDataURL('image/jpeg', 0.85);
-}
+// retratos para los menús, hechos en Blender
+const portrait = retrato;
+// espera a que lleguen los modelos; si la red falla, avisa y el juego sigue
+const traer = async (...ids) => { try { await Promise.all(ids.filter(id => id && !isReady(id)).map(cargar)); } catch (e) { console.warn(e.message); toast('No se pudo cargar un modelo. Revisa tu conexión.'); } };
 
 const mapBase = document.createElement('canvas');
 function drawMapBase() {
@@ -314,6 +305,7 @@ function shotWide(t) {
 }
 function shotFace(c, side = 1, k = 1) { return () => { const g = c.group, y = g.rotation.y + 0.55 * side, d = (1.1 + Math.max(c.height, c.length * 0.85) * 1.75) * k, p = g.position.clone().add(V3(Math.sin(y) * d, c.height * 0.72, Math.cos(y) * d)); p.y = Math.max(p.y, W.groundH(p.x, p.z) + 0.3); return [p, g.position.clone().add(V3(0, c.height * 0.58, 0)), 40]; }; }
 async function enter(side, mon) {
+  await traer(mon.sp);
   const c = spawn(mon.sp); B[side === 'a' ? 'A' : 'E'] = c; toPos(c.group, B, side === 'a' ? -B.gap : B.gap); c.group.rotation.y = B.dir + (side === 'a' ? 0 : Math.PI);
   if (side === 'a') { B.a = mon; B.used.add(mon); } else { B.e = mon; S.seen[mon.sp] = 1; }
   c.mod = { atk: 0, def: 0 }; c.group.visible = false; return c;
@@ -323,7 +315,7 @@ function ring(p, color, r) { const c = new THREE.Color(color); for (let i = 0; i
 
 async function battle(o) {
   busy = true; mode = 'combate'; show('#hud', false); snd.music('combate'); snd.play('start');
-  await fade(1); roam.slice().forEach(clearRoam); hero.group.visible = false; if (follower) follower.group.visible = false;
+  await fade(1); await traer(alive()[0].sp, o.wild?.sp, o.rival?.team[0][0]); o.rival?.team.forEach(([q]) => warm(q)); S.party.forEach(q => warm(q.sp)); roam.slice().forEach(clearRoam); hero.group.visible = false; if (follower) follower.group.visible = false;
   const foes = o.rival ? o.rival.team.map(([s, l]) => mk(s, l)) : [o.wild], a = arena() || { x: pl.p.x, z: pl.p.z, dir: Math.PI };
   B = { ...a, used: new Set(), turns: 0, rival: o.rival, boss: o.boss, gap: 0 };
   const first = alive()[0], sz = id => prepareSize(id); B.gap = 1.25 + (sz(first.sp) + sz(foes[0].sp)) * 0.42;
@@ -344,8 +336,7 @@ async function battle(o) {
   follower?.dispose(); follower = null; refreshFollower(); view.shake = 0; mode = 'explora'; safe = 2.2; enc = 0; snd.music('valle'); hud(); show('#hud', true); explore(0.001); snapCam(1); S.x = pl.p.x; S.z = pl.p.z; if (!o.boss && !o.rival) busy = false; save(); await fade(0); return res === 'gana' || res === 'vinculo';
 }
 const name = c => SPECIES[c.sp].n;
-const prepareSize = id => { const { def } = prepare(id); return (def.at.L || 0.4) * SIZE_OF(id, def); };
-const SIZE_OF = (id, def) => { const c = B.E?.id === id ? B.E : null; if (c) return c.scale; const t = new Creature(id, '#fff', 1); const s = t.scale; t.dispose(); return s; };
+const prepareSize = id => prepare(id).def.at.L * escala(id);
 
 async function round(foes) {
   const act = await order(); if (!act) return null; if (act.k === 'huye') return 'huye'; if (act.k === 'vinculo') return 'vinculo';
@@ -544,7 +535,7 @@ function place() {
 function snapCam(ex) { if (ex) { for (let i = 0; i < 40; i++) explore(0.05); } else if (camFn) { const [p, l] = camFn(time); camPos.copy(p); camLook.copy(l); } }
 let fireT = 0, mapT = 0, frame = 0, fov = 52, offX = 0, offY = 0;
 function update(dt) {
-  time += dt; W.uTime.value = time; stepTimers(); if (!busy) stepWarm(4);
+  time += dt; W.uTime.value = time; stepTimers(); 
   if (mode === 'explora') explore(dt);
   if (B) { B.A?.update(dt); B.E?.update(dt); } picks.forEach(c => c.update(dt));
   if (mode === 'titulo') { const a = Math.sin(time * 0.12) * 0.35, v = W.VIEWPOINT, y = W.groundH(v.x, v.z - 0.9); camPos.set(v.x - 0.7 + a, y + 2.0, v.z + 3.6); camLook.set(v.x - 1.5 + a * 0.5, y + 1.42, v.z - 5); title3d?.update(dt); hero?.update(dt); }
@@ -579,11 +570,11 @@ showFps();
 
 // ---------- arranque ----------
 async function boot(hot) {
-  const bar = $('#load i'), pause = () => new Promise(r => setTimeout(r, 20)); let n = 0; const step = async f => { f(); bar.style.width = `${++n / 12 * 100}%`; await pause(); };
+  const bar = $('#load i'), pause = () => new Promise(r => setTimeout(r, 20)); let n = 0; const step = async f => { await f(); bar.style.width = `${++n / 12 * 100}%`; await pause(); };
   if (hot?.save && validSave(hot.save)) store.set('crestabruma-partida', hot.save);
-  await step(() => W.buildSky(scene, renderer)); await step(() => W.buildTerrain(scene)); await step(() => W.buildWater(scene)); await step(() => { grass = W.buildGrass(scene, Q.alta.grass, GRASS_PATCH); }); await step(() => W.buildNature(scene)); await step(() => { sites = W.buildSites(scene); W.buildMotes(scene); drawMapBase(); });
-  applyQuality(); await step(() => { hero = spawn('viajero'); hero.group.visible = false; });
-  for (const id of ['ascuin', 'nevisco', 'brotejo', 'fraguardo']) await step(() => prepare(id));
+  await step(() => W.buildSky(scene, renderer)); setAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy())); await step(() => traerPaisaje(W.noiseTex)); await step(() => W.buildTerrain(scene)); await step(() => W.buildWater(scene)); await step(() => { grass = W.buildGrass(scene, Q.alta.grass, GRASS_PATCH); }); await step(() => W.buildNature(scene)); await step(() => { sites = W.buildSites(scene); W.buildMotes(scene); drawMapBase(); });
+  applyQuality(); ['guardian0', 'guardian1', 'guardian2', 'cervastro'].forEach(id => setTimeout(() => warm(id), 6000)); await step(() => { hero = spawn('viajero'); hero.group.visible = false; });
+  for (const id of ['viajero', 'fraguardo', 'ascuin', 'nevisco', 'brotejo']) await step(() => traer(id));
   await step(() => { title3d = spawn('fraguardo'); ground(title3d.group, W.VIEWPOINT.x + 1.9, W.VIEWPOINT.z - 0.7); title3d.group.rotation.y = Math.PI - 0.55; ground(hero.group, W.VIEWPOINT.x, W.VIEWPOINT.z - 0.9); hero.group.rotation.y = Math.PI + 0.1; hero.group.visible = true; });
   const sv = validSave(store.get('crestabruma-partida')), nav = $('#tnav'); $('#load').hidden = true; nav.hidden = false; nav.innerHTML = `${sv ? '<button class="b main" id="go">Continuar</button><button class="b" id="new">Nueva partida</button>' : '<button class="b main" id="new">Empezar</button>'}`;
   if (sv) $('#go').onclick = () => start(sv); let sure = !sv; $('#new').onclick = e => { if (!sure) { sure = true; e.target.textContent = 'Se borrará tu partida. ¿Empezar de cero?'; return; } nav.querySelectorAll('button').forEach(b => { b.disabled = true; }); start(null); }; (sv ? $('#go') : $('#new')).focus();
