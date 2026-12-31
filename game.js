@@ -29,6 +29,16 @@ const GRASS_PATCH = 56;
 const renderer = new THREE.WebGLRenderer({ canvas: $('#c'), powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Sombras: primero mira cuatro puntos alrededor; si coinciden, ya está. Solo en los bordes hace el suavizado completo.
+{ const k = 'shadowmap_pars_fragment', c = THREE.ShaderChunk[k], i = c.indexOf('vec2 uv = shadowCoord.xy;'), a = c.indexOf('shadow = (', i), b = c.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+  if (i > 0 && a > i && b > a) THREE.ShaderChunk[k] = `${c.slice(0, a)}
+      #ifdef SOMBRA_SIMPLE
+      shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );
+      #else
+      shadow = ( texture2DCompare( shadowMap, uv - texelSize, shadowCoord.z ) + texture2DCompare( shadowMap, uv + 2. * texelSize, shadowCoord.z ) + texture2DCompare( shadowMap, uv + vec2( -dx, 2. * dy ), shadowCoord.z ) + texture2DCompare( shadowMap, uv + vec2( 2. * dx, -dy ), shadowCoord.z ) ) * .25;
+      if ( shadow > .01 && shadow < .99 ) ${c.slice(a, b)}
+      #endif
+    ${c.slice(b)}`; }
 const scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(0xffffff, 0.00095);
 const cam = new THREE.PerspectiveCamera(52, 1, 0.1, 2600);
 const sun = new THREE.DirectionalLight(0xfff0d8, 4.1); sun.castShadow = true;
@@ -37,10 +47,11 @@ const fill = new THREE.DirectionalLight(0xdfe8f5, 0); const fx = new THREE.Point
 scene.add(sun, sun.target, fill, fill.target, fx);
 
 // La escena se dibuja con bordes suavizados una sola vez; los efectos posteriores usan imágenes simples.
+const HDR = { format: THREE.RGBFormat, type: THREE.HalfFloatType, internalFormat: 'R11F_G11F_B10F' }; // color con brillo, en la mitad de memoria
 const FS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 class ScenePass extends Pass {
   constructor() {
-    super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: cfg.aa, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
+    super(); this.needsSwap = false; this.rt = new THREE.WebGLRenderTarget(4, 4, { ...HDR, samples: cfg.aa, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) });
     const small = () => new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }), LZ = 'uniform vec4 uP;uniform sampler2D tDepth;varying vec2 u;float zl(vec2 p){return uP.x/(uP.y-texture2D(tDepth,p).r);}', uP = { value: new THREE.Vector4() }, tDepth = { value: this.rt.depthTexture };
     this.ao2 = small(); this.ao = small(); const pass = (uniforms, fragmentShader) => new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { uP, tDepth, ...uniforms }, vertexShader: FS, fragmentShader: LZ + fragmentShader }));
     // compara cada punto con pares opuestos de vecinos: así una pendiente lisa no se oscurece
@@ -60,17 +71,19 @@ class ScenePass extends Pass {
     r.setRenderTarget(read); this.quad.render(r);
   }
 }
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false })), scenePass = new ScenePass();
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { ...HDR, depthBuffer: false })), scenePass = new ScenePass();
 composer.addPass(scenePass);
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector3() }, uRays: { value: 1 }, uT: { value: 0 }, uV: { value: 1 }, tAO: { value: null }, uAO: { value: 1 } },
+  uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector3() }, uRays: { value: 1 }, uT: { value: 0 }, uV: { value: 1 }, tAO: { value: null }, uAO: { value: 1 }, uPx: { value: new THREE.Vector2() }, uNit: { value: 0 } },
   vertexShader: FS,
-  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform vec3 uSun;uniform float uRays,uT,uV,uAO;uniform sampler2D tAO;
+  fragmentShader: `varying vec2 u;uniform sampler2D tDiffuse;uniform vec3 uSun;uniform float uRays,uT,uV,uAO,uNit;uniform vec2 uPx;uniform sampler2D tAO;
+    // agranda la imagen interna y recupera la nitidez sin pasarse de los colores vecinos
+    vec3 nitida(vec2 p){vec3 c=texture2D(tDiffuse,p).rgb,a=texture2D(tDiffuse,p+vec2(uPx.x,0.)).rgb,b=texture2D(tDiffuse,p-vec2(uPx.x,0.)).rgb,d=texture2D(tDiffuse,p+vec2(0.,uPx.y)).rgb,e=texture2D(tDiffuse,p-vec2(0.,uPx.y)).rgb;return clamp(c+(c*4.-a-b-d-e)*uNit,min(c,min(min(a,b),min(d,e))),max(c,max(max(a,b),max(d,e))));}
     float h(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}
-    void main(){vec3 c=texture2D(tDiffuse,u).rgb;if(uAO>.5)c*=texture2D(tAO,u).r;
-      if(uSun.z>.01&&uRays>.5){vec2 d=(uSun.xy-u)/22.;vec2 p=u+d*h(u+fract(uT))*1.;vec3 r=vec3(0.);float w=1.;
-        for(int i=0;i<20;i++){vec3 s=texture2D(tDiffuse,p).rgb;r+=min(max(s-1.25,0.),vec3(4.))*w;w*=.965;p+=d;}
-        c+=r*.011*uSun.z;}
+    void main(){vec3 c=nitida(u);if(uAO>.5)c*=texture2D(tAO,u).r;
+      if(uSun.z>.01&&uRays>.5){vec2 d=(uSun.xy-u)/13.2;vec2 p=u+d*h(u+fract(uT))*1.;vec3 r=vec3(0.);float w=1.;
+        for(int i=0;i<12;i++){vec3 s=texture2D(tDiffuse,p).rgb;r+=min(max(s-1.25,0.),vec3(4.))*w;w*=.942;p+=d;}
+        c+=r*.0183*uSun.z;}
       float l=dot(c,vec3(.3,.55,.15));c=mix(c,c*vec3(.95,.99,1.08),smoothstep(.35,.0,l)*.6);c=mix(vec3(l),c,1.1);
       c*=1.-uV*.42*smoothstep(.35,.95,length((u-.5)*vec2(1.15,1.)));
       c+=(h(u*913.+fract(uT)*7.)-.5)*.016*(.4+l);gl_FragColor=vec4(max(c,0.),1.);
@@ -80,10 +93,13 @@ const grade = new ShaderPass({
 });
 grade.uniforms.tAO.value = scenePass.ao2.texture;
 const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.2, 0.55, 1.35);
+{ const f = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => f(w / 2, h / 2); } // el resplandor es borroso: basta un cuarto de los puntos
 composer.addPass(bloom); composer.addPass(grade); // el último paso también ajusta tono y color
 function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 2) * cfg.px, k = Math.min(r, 2560 / Math.max(w, 1));
-  renderer.setPixelRatio(k); renderer.setSize(w, h, false); composer.setPixelRatio(k); composer.setSize(w, h);
+  const w = innerWidth, h = innerHeight, full = Math.min(devicePixelRatio || 1, 2, 2560 / Math.max(w, 1)), k = full * cfg.px;
+  // la escena se dibuja en una imagen más chica (cfg.px) y el último paso la lleva al tamaño de la pantalla
+  renderer.setPixelRatio(full); renderer.setSize(w, h, false); composer.setPixelRatio(k); composer.setSize(w, h);
+  grade.uniforms.uPx.value.set(1 / (w * k), 1 / (h * k)); grade.uniforms.uNit.value = cfg.px < 1 ? 0.22 : 0.1;
   cam.aspect = w / h; cam.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -634,7 +650,7 @@ function update(dt) {
   const s = W.SUN.clone().multiplyScalar(500).add(cam.position).project(cam); grade.uniforms.uSun.value.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, s.z < 1 ? clamp(1.7 - Math.max(Math.abs(s.x), Math.abs(s.y)), 0, 1) : 0); grade.uniforms.uT.value = time;
   mapT -= dt; if (mode === 'explora' && mapT < 0) { mapT = 0.07; drawMap(); }
 }
-function draw() { pMesh.material.uniforms.uH.value = renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360)); if (cfg.every > 1 && ++frame % cfg.every === 0) sun.shadow.needsUpdate = true; W.cull(cam, grass, sun.target.position, 34, cfg.lod); composer.render(); }
+function draw() { pMesh.material.uniforms.uH.value = scenePass.rt.height / (2 * Math.tan(cam.fov * Math.PI / 360)); if (cfg.every > 1 && ++frame % cfg.every === 0) sun.shadow.needsUpdate = true; W.cull(cam, grass, sun.target.position, 34, cfg.lod); composer.render(); }
 let last = 0;
 function loop(t) {
   requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (raw <= 0) return; update(Math.min(raw, 0.05)); draw();
@@ -662,4 +678,4 @@ async function boot(hot) {
 window.claude?.hot?.snapshot?.(() => S?.party.length ? { save: { ...S, x: pl.p.x, z: pl.p.z } } : {});
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 // ganchos para pruebas
-window.__juego = { hero: () => hero, crecer, viaja, HABILIDADES, keys, explore, auto, opts, get cfg() { return cfg; }, update, draw, pl, view, battle, mk, openMenu, closeMenu, start, meet, snapCam, get S() { return S; }, get B() { return B; }, get mode() { return mode; }, get npcs() { return npcs; }, get near() { return near; }, spawnRoam, get roam() { return roam; }, get busy() { return busy; }, get next() { return next; }, get choice() { return menuResolve; }, get say() { return sayResolve; }, get boss() { return boss; } };
+window.__juego = { gfx: { renderer, scene, sun, composer, bloom, scenePass, grade, Q }, applyQuality, hero: () => hero, crecer, viaja, HABILIDADES, keys, explore, auto, opts, get cfg() { return cfg; }, update, draw, pl, view, battle, mk, openMenu, closeMenu, start, meet, snapCam, get S() { return S; }, get B() { return B; }, get mode() { return mode; }, get npcs() { return npcs; }, get near() { return near; }, spawnRoam, get roam() { return roam; }, get busy() { return busy; }, get next() { return next; }, get choice() { return menuResolve; }, get say() { return sayResolve; }, get boss() { return boss; } };

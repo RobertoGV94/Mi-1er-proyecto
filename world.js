@@ -394,7 +394,7 @@ export function buildGrass(scene, count, patch) {
   // las hojas se reparten en parcelas para dibujar solo las que ve la cámara
   const tiles = Array.from({ length: TILES * TILES }, (_, i) => ({ cx: (i % TILES + 0.5) / TILES * patch, cz: ((i / TILES | 0) + 0.5) / TILES * patch, o: [], ids: [] })), r = rng(7);
   for (let i = 0; i < count; i++) { const a = r(), b = r(), t = tiles[Math.floor(b * TILES) * TILES + Math.floor(a * TILES)]; t.o.push(a, b, r(), r()); t.ids.push(i); }
-  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }); m.defines = { SOMBRA_SIMPLE: '' };
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uH: { value: heightTex }, uMask: { value: maskTex }, uNoise: { value: noiseTex }, uTime, uPlayer, uClear });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
@@ -570,7 +570,7 @@ export function buildNature(scene) {
     spots.roca.push([x, groundH(x, z) - s * 0.15, z, s, r() * 6.28]);
   }
   const leafMat = (map, color, sway) => {
-    const m = new THREE.MeshStandardMaterial({ map, color, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85 });
+    const m = new THREE.MeshStandardMaterial({ map, color, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85 }); m.defines.SOMBRA_SIMPLE = '';
     m.onBeforeCompile = s => {
       s.uniforms.uTime = uTime;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;varying float vTint;')

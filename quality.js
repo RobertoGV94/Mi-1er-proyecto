@@ -1,8 +1,8 @@
 // Calidad gráfica: niveles, y ajuste automático según el tiempo real de cada cuadro.
 export const Q = {
-  baja: { px: 0.7, grass: 38000, shells: 10, shadow: 1024, rays: 0, aa: 2, lod: 0.75, every: 2 },
-  media: { px: 1, grass: 95000, shells: 18, shadow: 2048, rays: 1, aa: 4, lod: 1, every: 1 },
-  alta: { px: 1.5, grass: 150000, shells: 28, shadow: 4096, rays: 1, aa: 4, lod: 1.5, every: 1 },
+  baja: { px: 0.66, grass: 38000, shells: 10, shadow: 1024, rays: 0, aa: 2, lod: 0.75, every: 2 },
+  media: { px: 0.75, grass: 80000, shells: 16, shadow: 2048, rays: 1, aa: 2, lod: 0.9, every: 2 },
+  alta: { px: 1, grass: 130000, shells: 24, shadow: 3072, rays: 1, aa: 4, lod: 1.25, every: 2 },
 };
 // Escalones del modo automático, del más ligero al más pesado: nivel y escala de resolución.
 export const STEPS = [['baja', 0.8], ['baja', 1], ['media', 0.8], ['media', 1], ['alta', 1]];
