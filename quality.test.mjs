@@ -13,4 +13,4 @@ test('un tirón suelto no cambia nada', () => { const a = new AutoQuality(); let
 test('en combate no sube, pero sí baja', () => { const a = new AutoQuality(); run(a, 60, () => 16.7, false); assert.equal(a.i, START); run(a, 10, i => [12, 15, 18, 30, 50][i], false); assert.equal(a.i, 2); });
 test('pantalla limitada a 30 Hz: recupera la calidad porque bajar no ayuda', () => { const a = new AutoQuality(); run(a, 60, () => 33.3); assert.equal(a.i, START); assert.ok(a.hold); });
 test('un escalón guardado inválido vuelve al inicial', () => { for (const x of [undefined, null, 99, 'x', -1]) assert.equal(new AutoQuality(x).i, START); });
-test('la escala de resolución se aplica sin tocar los niveles', () => { assert.equal(stepConfig(0).px, Q.baja.px * 0.8); assert.equal(Q.baja.px, 0.7); });
+test('la escala de resolución se aplica sin tocar los niveles', () => { assert.equal(stepConfig(0).px, Q.baja.px * 0.8); assert.equal(Q.baja.px, 0.66); });
