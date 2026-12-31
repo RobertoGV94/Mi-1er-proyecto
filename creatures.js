@@ -52,11 +52,12 @@ function piel(u, o, def, shell) {
       ${shell ? `vec3 comb=vec3(0.,-.55,-.75);comb-=normal*dot(comb,normal);float fL=aEx.x*${FUR}*uLen;
       transformed+=(normal*vS+comb*vS*vS*.75)*fL+fL*vS*vS*vec3(sin(uTime*2.1+position.z*7.),0.,cos(uTime*1.7+position.y*7.))*.14;` : ''}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vP;varying vec2 vEx;varying float vS;uniform vec3 uGlow,uFlash,uSunV;uniform float uTime,uDen,uDis,uFlashA;uniform sampler2D uNoise;
+      varying vec3 vP;varying vec2 vEx;varying float vS;uniform vec3 uGlow,uFlash,uSunV;uniform float uTime,uDen,uDis,uFlashA,uTono;uniform sampler2D uNoise;
       float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       float dn=texture2D(uNoise,vP.xy*1.3+vP.z*.7).g;
       if(uDis>0.&&dn<uDis*.95)discard;
+      if(uTono>0.){vec3 e=vec3(.57735);float cT=cos(uTono),sT=sin(uTono);diffuseColor.rgb=max(vec3(0.),diffuseColor.rgb*cT+cross(e,diffuseColor.rgb)*sT+e*dot(e,diffuseColor.rgb)*(1.-cT))*1.15;}
       ${shell ? `
       if(vEx.x<.035)discard;
       vec3 q=vP*uDen,ce=floor(q);float hh=h3(ce);
@@ -101,7 +102,7 @@ export class Creature {
     const def = ficha(id); this.id = id; this.def = def; this.size = this.scale = TAMANO[id];
     this.group = new THREE.Group(); this.inner = new THREE.Group(); this.group.add(this.inner); this.inner.scale.setScalar(this.scale);
     this.height = (def.kind === 'human' ? 1.8 : min(def.alto, def.cuerpo * 1.35)) * this.scale; this.length = def.largo * this.scale;
-    this.u = { uGlow: { value: new THREE.Color(glow) }, uFlash: { value: new THREE.Color(1, 1, 1) }, uFlashA: { value: 0 }, uDis: { value: 0 }, uLen: { value: 1 }, uDen: { value: def.kind === 'human' ? 230 : 96 }, uN: { value: 1 } };
+    this.u = { uGlow: { value: new THREE.Color(glow) }, uFlash: { value: new THREE.Color(1, 1, 1) }, uFlashA: { value: 0 }, uDis: { value: 0 }, uTono: { value: 0 }, uLen: { value: 1 }, uDen: { value: def.kind === 'human' ? 230 : 96 }, uN: { value: 1 } };
     this.shells = shells; this.lod = 0; this.bones = {}; const list = [];
     for (const [n, b] of Object.entries(def.bones)) {
       const o = new THREE.Bone(); o.name = n; const q = b.parent ? def.bones[b.parent].p : [0, 0, 0];
@@ -110,7 +111,7 @@ export class Creature {
     }
     this.inner.add(this.bones.root); this.bones.root.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(list, list.map(b => new THREE.Matrix4().makeTranslation(-b.userData.p[0], -b.userData.p[1], -b.userData.p[2])));
-    this.extras = []; this.lids = []; this.t = Math.random() * 10; this.walk = 0; this.speed = 0; this.act = null; this.lunge = 0; this.sueno = 0; this.aire = this.planea = this.trepa = this.brazo = 0;
+    this.extras = []; this.lids = []; this.t = Math.random() * 10; this.walk = 0; this.speed = 0; this.act = null; this.lunge = 0; this.sueno = 0; this.aire = this.planea = this.trepa = this.brazo = this.monta = 0;
     if (listo[id]) this.vestir(listo[id]); else cargar(id).then(o => { if (!this.fin) this.vestir(o); }, () => {});
   }
   // pone la malla, el pelo y los ojos sobre el esqueleto
@@ -129,6 +130,8 @@ export class Creature {
       if (!e.comp && this.def.kind !== 'human') { const l = new THREE.Mesh(parpado, mats['p' + e.par] ??= new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...e.par, THREE.SRGBColorSpace), roughness: 0.55, side: THREE.DoubleSide })); l.scale.setScalar(1.05); l.visible = false; giro.add(l); this.lids.push(l); }
     }
   }
+  // agranda a los alfas
+  crece(k) { this.scale *= k; this.height *= k; this.length *= k; this.inner.scale.setScalar(this.scale); return this; }
   get lista() { return !!this.base; }
   // Detalle según la distancia: 0 cerca, 1 media, 2 lejos
   detail(l) { if (l === this.lod) return; this.lod = l; if (this.skin) this.skin.geometry = l ? this.base.lo : this.base.geo; }
@@ -152,6 +155,7 @@ export class Creature {
       if (P > 0.01) { b.armL.rotation.x = b.armR.rotation.x = -2.9 * P; b.armL.rotation.z = -0.22 * P; b.armR.rotation.z = 0.22 * P; b.foreL.rotation.x = b.foreR.rotation.x = -0.12; b.body.rotation.x += 0.22 * P; }
       if (T > 0.01) { const m = Math.sin(this.t * 6); b.armL.rotation.x = (-2.3 - 0.5 * m) * T; b.armR.rotation.x = (-2.3 + 0.5 * m) * T; b.legL.rotation.x = (-0.7 + 0.45 * m) * T; b.legR.rotation.x = (-0.7 - 0.45 * m) * T; b.shinL.rotation.x = b.shinR.rotation.x = 0.8 * T; b.body.rotation.x += 0.2 * T; }
       if (E > 0.01) { b.armL.rotation.x -= 1.0 * E; b.foreL.rotation.x -= 0.7 * E; b.armL.rotation.y = -0.5 * E; b.body.rotation.x += 0.12 * E; }
+      const J = this.monta; if (J > 0.01) { for (const [s, q] of [['L', 1], ['R', -1]]) { b['leg' + s].rotation.set(-1.15 * J, 0, q * 0.62 * J); b['shin' + s].rotation.x = 1.25 * J; b['arm' + s].rotation.x = -0.75 * J; b['arm' + s].rotation.z = q * 0.1; b['fore' + s].rotation.x = -0.55 * J; } b.body.rotation.x = (0.08 + run * 0.2) * J; }
       rot('cape1', 0.05 + w * 0.22 + run * 0.4 * w + Math.sin(t * 1.7) * 0.025); rot('cape2', 0.03 + w * 0.2 + run * 0.35 * w + Math.sin(t * 2.3 + 1) * 0.05 + Math.sin(p * 2) * 0.05 * w);
       b.cape1.rotation.x += this.planea * 0.35 + this.aire * 0.25; return;
     }

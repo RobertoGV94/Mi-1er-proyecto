@@ -12,6 +12,7 @@ const DIR = process.argv[3] && process.argv[3] !== '--sin-viajero' ? pathToFileU
 const read = f => readFileSync(fileURLToPath(new URL(f, DIR)), 'utf8');
 const D = await import(new URL('data.js', DIR));
 const H = await import(new URL('viajero.js', DIR)), SIN = process.argv.includes('--sin-viajero');
+const A = await import(new URL('aventura.js', DIR)); // golpes a tiempo
 const { SPECIES, MOVES, RIVALS, BOSS, LOOT, ITEMS, eff } = D;
 const ZONES = new Function(`return ${/export const ZONES = (\[[\s\S]*?\n\]);/.exec(read('world.js'))[1]}`)();
 
@@ -31,25 +32,27 @@ const dummy = () => new Proxy(function () {}, {
   set: (t, k, v) => { if (k !== 'name' && k !== 'length') t[k] = v; return true; }, apply: () => blank, construct: () => blank,
 });
 const blank = new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined : k === Symbol.toPrimitive ? () => 0 : blank, set: () => true, apply: () => blank, construct: () => blank });
-function engine(random, choose) {
+function engine(random, choose, pulso) {
   const M = Object.create(Math, Object.fromEntries(Object.getOwnPropertyNames(Math).map(k => [k, { value: k === 'random' ? random : Math[k] }])));
-  const visual = ['traer', 'wait', 'tween', 'say', 'fade', 'animate', 'faint', 'appear'], noop = ['warm', 'show', 'cards', 'hud', 'save', 'toast', 'number', 'burst', 'ring', 'spark', 'snapCam', 'shotFace', 'toPos', 'top', 'sph', 'V3', 'typeColor', 'refreshFollower', 'explore', 'clearRoam', 'prepareSize', 'ground', 'arena', 'heroEnCombate', 'cartel'];
-  const code = `let S = null, B = null, busy, mode, camFn, follower = null, safe, enc, time = 0, shotWide, roam = [];
+  const visual = ['traer', 'wait', 'tween', 'say', 'fade', 'animate', 'faint', 'appear'], noop = ['warm', 'show', 'cards', 'hud', 'save', 'toast', 'number', 'burst', 'ring', 'spark', 'snapCam', 'shotFace', 'toPos', 'top', 'sph', 'V3', 'typeColor', 'refreshFollower', 'explore', 'clearRoam', 'prepareSize', 'gigante', 'ground', 'arena', 'heroEnCombate', 'cartel', 'avisa', 'paga', 'ensena', 'vibra'];
+  const code = `let S = null, B = null, busy, mode, camFn, follower = null, alfas = [], safe, enc, time = 0, shotWide, roam = [];
     ${visual.map(v => `const ${v} = async () => {};`).join('')} ${noop.map(v => `const ${v} = () => blank;`).join('')}
     const { XP, nuevo, tiene, ganar, HABILIDADES, ORDENES } = D.H, crecer = xp => ganar(S.hero, xp);
+    const { PEGA, AGUANTA, TRAZA, alImpacto, dureza, VIDA_ALFA } = D.A, spawnDe = dummy, pulso = async () => D.pulso();
     const { TYPES, MOVES, SPECIES, DEX, ITEMS, STATUS, RIVALS, BOSS, eff, learnset } = D, spawn = dummy;
     ${RULES.map(source).join('\n')}
     return { mk, stat, maxHp, heal, alive, newGame, give, battle, usableOn, useItem, name, set S(v) { S = v; }, get S() { return S; }, get B() { return B; } };`;
-  return new Function('Math', 'D', 'choose', 'dummy', 'blank', '$', 'snd', 'W', 'hero', 'pl', 'view', 'fx', 'THREE', code)(M, { ...D, H }, choose, dummy, blank, () => blank, blank, blank, blank, blank, blank, blank, blank);
+  return new Function('Math', 'D', 'choose', 'dummy', 'blank', '$', 'snd', 'W', 'hero', 'pl', 'view', 'fx', 'THREE', code)(M, { ...D, H, A, pulso }, choose, dummy, blank, () => blank, blank, blank, blank, blank, blank, blank, blank);
 }
 const rng = s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 // ---------- quien juega ----------
+// ritmo: parte de golpes perfectos y buenos al tocar a tiempo (supuesto)
 // peleas: combates salvajes antes de cada guardián y del jefe. El camino no cruza el pasto, así que son decisión de quien juega.
 export const PROFILES = {
-  apurado: { n: 'Apurado (1 combate por tramo, descuidado)', fights: 1, team: 2, smart: 0 },
-  normal: { n: 'Normal (4 por tramo)', fights: 4, team: 4, smart: 1 },
-  explorador: { n: 'Explorador (8 por tramo)', fights: 8, team: 5, smart: 1 },
+  apurado: { n: 'Apurado (1 combate por tramo, descuidado)', fights: 1, team: 2, smart: 0, ritmo: [0.15, 0.35] },
+  normal: { n: 'Normal (4 por tramo)', fights: 4, team: 4, smart: 1, ritmo: [0.3, 0.4] },
+  explorador: { n: 'Explorador (8 por tramo)', fights: 8, team: 5, smart: 1, ritmo: [0.45, 0.35] },
 };
 // zonas de pasto y objetos que quedan de camino en cada tramo
 const LEGS = [{ z: [0, 1], loot: [0, 1, 2, 3, 4, 5] }, { z: [2], loot: [6, 7] }, { z: [3, 4], loot: [8, 9, 10] }, { z: [5, 6], loot: [11, 12, 13, 14] }];
@@ -97,7 +100,7 @@ async function playthrough(starter, prof, seed) {
     if (!back) { const L = L2(G.B.a), s = prof.smart ? L.slice().sort((a, b) => matchup(b, G.B.e) - matchup(a, G.B.e))[0] : L[0]; return L.indexOf(s); }
     throw new Error('Decisión no prevista: ' + list.map(x => x.t));
   };
-  const G = engine(R, choose), S = G.newGame(); G.S = S; S.party.push(G.mk(starter, 5));
+  const G = engine(R, choose, () => { const x = R(); return x < prof.ritmo[0] ? 2 : x < prof.ritmo[0] + prof.ritmo[1] ? 1 : 0; }), S = G.newGame(); G.S = S; S.party.push(G.mk(starter, 5));
   const out = { stages: [], done: false, lost: 0 }, rest = () => { crece(); [...S.party, ...S.box].forEach(G.heal); };
   // gasta los puntos del viajero alternando combate y vínculo
   const crece = () => { if (!SIN) for (let k; (k = ['animo', 'serena', 'escudo', 'flecha', 'zorro', 'duo', 'recuerdo', 'maestria', 'aliento2'].find(q => !H.traba(S.hero, q)));) H.aprender(S.hero, k); };

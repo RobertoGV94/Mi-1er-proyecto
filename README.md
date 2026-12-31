@@ -54,6 +54,7 @@ Para cerrarlo, pulsa `Ctrl + C` en la terminal.
 | Mirar alrededor | Arrastrar el ratón |
 | Acercar o alejar la cámara | Rueda del ratón |
 | Hablar, recoger, descansar | `E` o `Enter` |
+| Montar o bajar (con una criatura grande al frente) | `R` |
 | Abrir el menú | `M`, `Tab` o `Esc` |
 | Cerrar el menú | `M` o `Esc` |
 
@@ -63,10 +64,24 @@ Para cerrarlo, pulsa `Ctrl + C` en la terminal.
 | --- | --- |
 | Avanzar un diálogo | Clic, `Espacio`, `Enter` o `E` |
 | Adelantar un mensaje de combate | Clic, `Espacio` o `Enter` |
+| Golpear, bloquear o trazar un sello a tiempo | Clic, `Espacio` o `Enter` cuando el aro se cierra |
 | Elegir una opción de combate | Clic, `1` a `9`, o flechas y `Enter` |
 | Volver a las opciones anteriores | `Esc` |
 
 En pantallas táctiles aparecen una palanca para moverse y un botón de menú.
+
+## Qué hacer en el valle
+
+- **Golpes a tiempo:** un aro se cierra en cada ataque. Si tocas en el momento justo pegas más, recibes menos daño o el sello sale más firme. Se apaga en **Menú > Opciones**.
+- **Carácter:** unas criaturas huyen al verte y otras se lanzan contra ti. Si llegas caminando por la espalda, empiezas con ventaja.
+- **Raras:** a veces aparece una de otro color que brilla.
+- **Alfas:** hay uno enorme en cada pasto dorado, marcado en el mapa.
+- **Monturas:** Fraguardo, Selvatauro, Glaciarco, Tempestro, Noctalar, Lobrumo y Cervastro se pueden montar. Glaciarco y Tempestro cruzan el agua; Tempestro y Noctalar planean.
+- **Encargos:** siempre hay tres activos, con premio.
+- **Prueba de los Ecos:** rondas sin fin en el Círculo de los Susurros, desde el primer emblema.
+- **Revanchas:** con los tres emblemas, los guardianes vuelven a pelear a tu nivel.
+
+Las reglas están en `aventura.js`.
 
 ## Niveles y habilidades del viajero
 
@@ -103,6 +118,7 @@ En **Menú > Opciones > Gráficos**:
 | `game.js` | Exploración, combate, menús y guardado |
 | `data.js` | Criaturas, movimientos, objetos y rivales |
 | `viajero.js` | Niveles y árbol de habilidades del viajero |
+| `aventura.js` | Golpes a tiempo, carácter, raras, alfas, monturas, encargos y ecos |
 | `creatures.js` | Criaturas y personas: carga, pieles y ojos |
 | `poses.js` | Cómo se mueve cada tipo de animal |
 | `modelos.js`, `modelos/` | Modelos y texturas ya listos |
@@ -111,5 +127,5 @@ En **Menú > Opciones > Gráficos**:
 | `world.js` | Terreno, cielo, agua y vegetación |
 | `quality.js` | Niveles de gráficos y ajuste automático |
 | `quality.test.mjs` | Pruebas del ajuste automático (`node --test`) |
-| `viajero.test.mjs` | Pruebas de niveles y habilidades |
+| `viajero.test.mjs`, `aventura.test.mjs` | Pruebas de las reglas |
 | `sound.js` | Música y efectos de sonido |

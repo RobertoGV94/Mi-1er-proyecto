@@ -1,0 +1,11 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import * as A from './aventura.js'; import { SPECIES, ITEMS } from './data.js';
+const C = { emblemas: 0, lugares: 6, alfas: 7, monta: false, ritmo: true };
+test('el golpe a tiempo premia la puntería y nunca castiga', () => { assert.deepEqual([0, 0.08, -0.15, 0.3].map(A.juzga), [2, 2, 1, 0]); assert.ok(A.PEGA[2] > A.PEGA[1] && A.PEGA[1] > A.PEGA[-1] && A.PEGA[0] === 1 && A.AGUANTA[0] === 1); });
+test('acercarse caminando por la espalda no alerta', () => { assert.equal(A.nota(3, -1, false), false); assert.equal(A.nota(3, -1, true), true); assert.equal(A.nota(5, 1, false), true); });
+test('una rara está asegurada tras muchas sin suerte', () => { assert.ok(A.esRara(A.SEGURA, 0.99)); assert.ok(!A.esRara(0, 0.5)); for (const s in SPECIES) assert.ok(A.tono(s) >= 60 && A.tono(s) <= 300, s); });
+test('siempre hay encargos posibles, distintos y con premio válido', () => { for (let i = 0; i < 400; i++) { const c = { ...C, emblemas: i % 4, lugares: i % 2, monta: i % 3 === 0, ritmo: i % 5 > 0, alfas: i % 7 }, L = []; for (let j = 0; j < 3; j++) L.push(A.nuevoEncargo(L, c)); assert.equal(new Set(L.map(e => e.k)).size, 3); for (const e of L) { assert.ok(A.validoEncargo(e)); assert.ok(ITEMS[e.p] && A.textoEncargo(e).length > 8); if (!c.ritmo) assert.ok(!['perfecto', 'para'].includes(e.k)); } } });
+test('el avance solo cuenta para el encargo correcto y no se pasa', () => { const L = [{ k: 'tipo', n: 2, a: 0, d: 'roca' }, { k: 'vincula', n: 1, a: 0, d: null }]; assert.ok(!A.avanza(L, 'tipo', 1, 'umbra')); A.avanza(L, 'tipo', 5, 'roca'); assert.equal(L[0].a, 2); assert.equal(A.cumplidos(L).length, 1); });
+test('los ecos suben de dificultad', () => { const m = n => { const t = A.ecos(n, 12, () => Math.random()); return t.reduce((s, q) => s + q[1], 0); }; assert.ok(m(6) > m(2) && m(2) > m(0)); for (let i = 0; i < 40; i++) { for (const [s, l] of A.ecos(i, 50)) assert.ok(SPECIES[s] && l <= 50); assert.ok(ITEMS[A.premioEco(i)[0]]); } });
+test('alfas y monturas usan especies que existen', () => { for (const a of A.ALFAS) assert.ok(SPECIES[a.sp]); for (const s in A.MONTA) assert.ok(SPECIES[s]); });
+test('la revancha evoluciona y alcanza el nivel del retador', () => { assert.deepEqual(A.revancha([['nutrisco', 6], ['brotejo', 8]], 20), [['nutrisco', 19], ['selvatauro', 20]]); });
