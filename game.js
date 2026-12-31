@@ -6,10 +6,10 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import * as W from './world.js';
 import { Creature, prepare, cargar, retrato, escala, setShells, setAniso, warm, isReady } from './creatures.js';
-import { Q, AutoQuality, STEPS, stepConfig } from './quality.js';
+import { Q, AutoQuality, STEPS, stepConfig, inicioMovil } from './quality.js';
 import { TYPES, MOVES, SPECIES, DEX, ITEMS, STATUS, RIVALS, BOSS, LOOT, eff, learnset, beats } from './data.js';
 import { XP, NIVEL_MAX, falta, RAMAS, HABILIDADES, ORDENES, deRama, nuevo, tiene, aguante, ganar, traba, aprender, heredar, valida } from './viajero.js';
-import { traerPaisaje } from './modelos.js';
+import { traerPaisaje, texturasChicas } from './modelos.js';
 import { Sound } from './sound.js';
 
 const $ = s => document.querySelector(s), V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -22,7 +22,10 @@ const snd = new Sound();
 // opts.auto: ajuste automático. Al elegir un nivel a mano se apaga y manda opts.q.
 const opts = { q: 'media', vol: 0.6, auto: true, fps: false, ...store.get('crestabruma-opciones') };
 if (!Q[opts.q]) opts.q = 'media';
-const auto = new AutoQuality(opts.step);
+// teléfono o tableta: se maneja con los dedos y tiene menos memoria
+const TACTIL = matchMedia('(pointer: coarse)').matches; if (TACTIL) { document.documentElement.classList.add('tactil'); if (!(navigator.deviceMemory >= 8)) texturasChicas(); }
+if (!opts.v) { opts.v = 2; if (opts.step >= 0) opts.step++; } // la versión 2 agregó un escalón más ligero
+const auto = new AutoQuality(opts.step, TACTIL ? inicioMovil(navigator.deviceMemory) : undefined);
 let cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q];
 const GRASS_PATCH = 56;
 
@@ -47,7 +50,13 @@ const fill = new THREE.DirectionalLight(0xdfe8f5, 0); const fx = new THREE.Point
 scene.add(sun, sun.target, fill, fill.target, fx);
 
 // La escena se dibuja con bordes suavizados una sola vez; los efectos posteriores usan imágenes simples.
-const HDR = { format: THREE.RGBFormat, type: THREE.HalfFloatType, internalFormat: 'R11F_G11F_B10F' }; // color con brillo, en la mitad de memoria
+// color con brillo: usa el formato más compacto que acepte la tarjeta gráfica
+const HDR = (() => {
+  const g = renderer.getContext(), sirve = (f, F, t) => { const x = g.createTexture(), b = g.createFramebuffer(), r = g.createRenderbuffer(), m = g.createFramebuffer(); g.bindTexture(g.TEXTURE_2D, x); g.texImage2D(g.TEXTURE_2D, 0, f, 4, 4, 0, F, t, null); g.bindFramebuffer(g.FRAMEBUFFER, b); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, x, 0); let ok = g.checkFramebufferStatus(g.FRAMEBUFFER) === g.FRAMEBUFFER_COMPLETE; g.bindRenderbuffer(g.RENDERBUFFER, r); g.renderbufferStorageMultisample(g.RENDERBUFFER, 2, f, 4, 4); g.bindFramebuffer(g.FRAMEBUFFER, m); g.framebufferRenderbuffer(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.RENDERBUFFER, r); ok = ok && g.checkFramebufferStatus(g.FRAMEBUFFER) === g.FRAMEBUFFER_COMPLETE && g.getError() === 0; g.bindFramebuffer(g.FRAMEBUFFER, null); g.bindRenderbuffer(g.RENDERBUFFER, null); g.deleteFramebuffer(b); g.deleteFramebuffer(m); g.deleteRenderbuffer(r); g.deleteTexture(x); renderer.resetState(); return ok; };
+  g.getExtension('EXT_color_buffer_float'); g.getExtension('EXT_color_buffer_half_float');
+  if (sirve(g.R11F_G11F_B10F, g.RGB, g.HALF_FLOAT)) return { format: THREE.RGBFormat, type: THREE.HalfFloatType, internalFormat: 'R11F_G11F_B10F' };
+  return { type: sirve(g.RGBA16F, g.RGBA, g.HALF_FLOAT) ? THREE.HalfFloatType : THREE.UnsignedByteType };
+})();
 const FS = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 class ScenePass extends Pass {
   constructor() {
@@ -61,7 +70,7 @@ class ScenePass extends Pass {
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tDiffuse: { value: this.rt.texture } }, vertexShader: FS, fragmentShader: 'varying vec2 u;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,u).rgb;bool ok=c.r>=0.&&c.g>=0.&&c.b>=0.&&c.r<200.&&c.g<200.&&c.b<200.;gl_FragColor=vec4(ok?min(c,vec3(12.)):vec3(.2),1.);}' }));
   }
   setSize(w, h) { this.rt.setSize(w, h); this.ao.setSize(w >> 1, h >> 1); this.ao2.setSize(w >> 1, h >> 1); }
-  setSamples(n) { if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); } }
+  setSamples(n) { this.rt.resolveDepthBuffer = cfg.rays > 0; if (this.rt.samples !== n) { this.rt.samples = n; this.rt.dispose(); } }
   render(r, write, read) {
     r.setRenderTarget(this.rt); r.render(scene, cam);
     if (cfg.rays) { // sombra de contacto a media resolución: calcular y suavizar
@@ -102,10 +111,10 @@ function resize() {
   grade.uniforms.uPx.value.set(1 / (w * k), 1 / (h * k)); grade.uniforms.uNit.value = cfg.px < 1 ? 0.22 : 0.1;
   cam.aspect = w / h; cam.updateProjectionMatrix();
 }
-addEventListener('resize', resize);
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 350));
 let grass;
 function applyQuality() {
-  cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q]; opts.step = auto.i; setShells(cfg.shells); grass?.setCount(cfg.grass);
+  cfg = opts.auto ? stepConfig(auto.i) : Q[opts.q]; opts.step = auto.i; setShells(cfg.shells); grass?.setCount(cfg.grass); W.setLejos(cfg.lejos ?? 1);
   if (sun.shadow.mapSize.x !== cfg.shadow) { sun.shadow.mapSize.set(cfg.shadow, cfg.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null; }
   sun.shadow.autoUpdate = cfg.every === 1; sun.shadow.needsUpdate = true;
   scenePass.setSamples(cfg.aa); grade.uniforms.uRays.value = cfg.rays; grade.uniforms.uAO.value = cfg.rays; resize(); store.set('crestabruma-opciones', opts);
@@ -152,12 +161,13 @@ const alive = () => S.party.filter(c => c.hp > 0);
 const newGame = () => ({ v: 1, x: 2, z: 91, yaw: Math.PI, party: [], box: [], bag: { sello: 6, tonico: 3 }, seen: {}, got: {}, flags: {}, loot: {}, lug: {}, hero: nuevo() });
 function save() { if (S?.party.length) store.set('crestabruma-partida', S); }
 function validSave(s) { return s && s.v === 1 && Array.isArray(s.party) && s.party.length && [...s.party, ...s.box].every(c => SPECIES[c.sp] && c.m.every(m => MOVES[m.id])) ? s : null; }
+const ABRE = TACTIL ? 'Toca Menú para usarlos.' : 'Abre el menú con M.';
 const sabe = id => tiene(S.hero, id);
 // experiencia del viajero
 function crecer(xp) {
   const n = ganar(S.hero, xp); hud(); if (!n) return n; snd.play('level');
   if (mode === 'explora') { ring(pl.p, '#ffe2a8', 1); burst(pl.p.clone().add(V3(0, 1, 0)), '#ffd08a', 90, 3, 0.16, 1.4, { g: -1.5 }); }
-  cartel(`Nivel ${S.hero.lv}`, S.hero.pts === 1 ? 'Tienes 1 punto de habilidad. Abre el menú con M.' : `Tienes ${S.hero.pts} puntos de habilidad. Abre el menú con M.`); return n;
+  cartel(`Nivel ${S.hero.lv}`, S.hero.pts === 1 ? `Tienes 1 punto de habilidad. ${ABRE}` : `Tienes ${S.hero.pts} puntos de habilidad. ${ABRE}`); return n;
 }
 const give = (id, n) => { S.bag[id] = (S.bag[id] || 0) + n; };
 
@@ -572,7 +582,7 @@ function drawMenu() {
     mochila: () => `<div class="grid">${Object.entries(S.bag).filter(e => e[1] > 0).map(([k, n]) => `<article class="panel" style="padding:14px"><h3 style="font-size:27px">${ITEMS[k].n} ×${n}</h3><p style="color:var(--dim)">${ITEMS[k].d}</p><div class="mon" style="display:block;padding:0"><div class="acts">${ITEMS[k].k === 'sello' ? '' : S.party.map((c, i) => usableOn(k, c) ? `<button class="b" data-a="usa" data-k="${k}" data-i="${i}">${name(c)} ${c.hp}/${maxHp(c)}</button>` : '').join('')}</div></div></article>`).join('') || 'La mochila está vacía.'}</div>`,
     registro: () => `<p style="margin-bottom:14px">${Object.keys(S.got).length} vinculadas, ${Object.keys(S.seen).length} vistas, ${DEX.length} en total.</p><div class="grid">${DEX.map((id, i) => { const s = SPECIES[id]; return S.seen[id] || S.got[id] ? `<article class="mon panel"><img alt="" src="${portrait(id)}"><div><h3>${s.n}</h3><span class="tag" style="--t:${TYPES[s.t].c}">${TYPES[s.t].n}</span> ${S.got[id] ? 'Vinculada' : 'Vista'}<p>${S.got[id] ? s.d : 'Vincúlala para saber más.'}</p></div></article>` : `<article class="mon panel"><div class="no">${i + 1}</div><div><h3>Desconocida</h3><p>Aún no la encuentras.</p></div></article>`; }).join('')}</div>`,
     elementos: () => `<div class="grid">${Object.keys(TYPES).filter(t => t !== 'neutro').map(t => `<article class="panel" style="padding:16px;border-left:6px solid ${TYPES[t].c}"><h3 style="font-size:29px">${TYPES[t].n}</h3><p>Vence a ${beats(t).map(x => TYPES[x].n).join(' y ')}</p></article>`).join('')}</div><p style="margin-top:16px">Un ataque muy eficaz hace el doble de daño. Un movimiento del mismo elemento que su criatura pega 40 % más.</p>`,
-    opciones: () => `<div class="set"><span>Gráficos</span><button class="b ${opts.auto ? 'main' : ''}" data-a="auto">Automática${opts.auto ? ` (ahora ${STEPS[auto.i][0]})` : ''}</button>${Object.keys(Q).map(q => `<button class="b ${!opts.auto && opts.q === q ? 'main' : ''}" data-a="q" data-k="${q}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><div class="set"><span>Mostrar FPS</span><button class="b ${opts.fps ? 'main' : ''}" data-a="fps">${opts.fps ? 'Sí' : 'No'}</button></div><div class="set"><span>Volumen</span>${[0, 0.3, 0.6, 1].map(v => `<button class="b ${opts.vol === v ? 'main' : ''}" data-a="v" data-k="${v}">${v * 100} %</button>`).join('')}</div><div class="set"><span>Pantalla</span><button class="b" data-a="full">Pantalla completa</button></div><p>La partida se guarda sola en este navegador después de cada combate y al descansar.</p>`,
+    opciones: () => `<div class="set"><span>Gráficos</span><button class="b ${opts.auto ? 'main' : ''}" data-a="auto">Automática${opts.auto ? ` (ahora ${STEPS[auto.i][0]})` : ''}</button>${Object.keys(Q).map(q => `<button class="b ${!opts.auto && opts.q === q ? 'main' : ''}" data-a="q" data-k="${q}">${q[0].toUpperCase() + q.slice(1)}</button>`).join('')}</div><div class="set"><span>Mostrar FPS</span><button class="b ${opts.fps ? 'main' : ''}" data-a="fps">${opts.fps ? 'Sí' : 'No'}</button></div><div class="set"><span>Volumen</span>${[0, 0.3, 0.6, 1].map(v => `<button class="b ${opts.vol === v ? 'main' : ''}" data-a="v" data-k="${v}">${v * 100} %</button>`).join('')}</div>${document.fullscreenEnabled ? '<div class="set"><span>Pantalla</span><button class="b" data-a="full">Pantalla completa</button></div>' : ''}<p>La partida se guarda sola en este navegador después de cada combate y al descansar.</p>`,
   };
   $('#menu').innerHTML = `<div><header><h2>${tab[0].toUpperCase() + tab.slice(1)}</h2>${Object.keys(V).map(k => `<button class="b ${k === tab ? 'main' : ''}" data-a="tab" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}<button class="b" data-a="x">Cerrar</button></header>${V[tab]()}</div>`;
 }
@@ -595,11 +605,21 @@ addEventListener('keydown', e => {
   if (mode === 'elige') { if (k === 'arrowleft' || k === 'a') pickMove(-1); if (k === 'arrowright' || k === 'd') pickMove(1); return; }
   if (mode === 'explora') { if ((k === 'e' || k === 'enter') && near && !busy && !pl.air) near.f(); if (k === 'm' || k === 'tab' || k === 'escape') openMenu(); }
 });
-addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-let drag = null; const cv = $('#c');
-cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); cv.focus(); });
-cv.addEventListener('pointermove', e => { if (!drag) return; view.yaw -= (e.clientX - drag[0]) * 0.0052; view.pitch = clamp(view.pitch + (e.clientY - drag[1]) * 0.004, -0.3, 1.1); drag = [e.clientX, e.clientY]; });
-cv.addEventListener('pointerup', () => { drag = null; }); cv.addEventListener('pointercancel', () => { drag = null; }); cv.addEventListener('wheel', e => { view.d = clamp(view.d + e.deltaY * 0.004, 2.4, 8); }, { passive: true });
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; }); document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'explora' && !busy) { S.x = pl.p.x; S.z = pl.p.z; if (!pl.air) save(); } });
+const cv = $('#c'), dedos = new Map(); let pellizco = 0;
+// un dedo o el ratón giran la vista; dos dedos acercan o alejan
+cv.addEventListener('pointerdown', e => { dedos.set(e.pointerId, [e.clientX, e.clientY]); pellizco = 0; try { cv.setPointerCapture(e.pointerId); } catch { /* el puntero ya se soltó */ } cv.focus({ preventScroll: true }); });
+cv.addEventListener('pointermove', e => {
+  const d = dedos.get(e.pointerId); if (!d) return; const dx = e.clientX - d[0], dy = e.clientY - d[1]; d[0] = e.clientX; d[1] = e.clientY;
+  if (dedos.size > 1) { const [a, b] = [...dedos.values()], l = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pellizco) view.d = clamp(view.d * pellizco / Math.max(l, 1), 2.4, 8); pellizco = l; return; }
+  const k = e.pointerType === 'touch' ? 1.35 : 1; view.yaw -= dx * 0.0052 * k; view.pitch = clamp(view.pitch + dy * 0.004 * k, -0.3, 1.1);
+});
+{ const f = e => { dedos.delete(e.pointerId); pellizco = 0; }; for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(n, f); }
+cv.addEventListener('wheel', e => { view.d = clamp(view.d + e.deltaY * 0.004, 2.4, 8); }, { passive: true });
+new ResizeObserver(() => document.documentElement.style.setProperty('--orden', $('#log').offsetHeight + 'px')).observe($('#log')); // la ficha de tu criatura va justo encima de las órdenes
+if (TACTIL) for (const n of ['contextmenu', 'gesturestart']) document.addEventListener(n, e => e.preventDefault());
+// el teléfono puede quitarle la tarjeta gráfica al juego si se queda en segundo plano
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); save(); const d = document.createElement('div'); d.className = 'ui aviso'; d.innerHTML = '<div class="panel"><p>El teléfono pausó el juego para ahorrar memoria. Tu partida está guardada.</p><button class="b main">Volver al juego</button></div>'; d.querySelector('button').onclick = () => location.reload(); document.body.append(d); });
 $('#hint').onclick = () => { if (near && !busy) near.f(); }; $('#mb').onclick = () => openMenu(); { const b = $('#sb'), f = v => e => { e.preventDefault(); keys[' '] = v; }; b.onpointerdown = f(true); b.onpointerup = b.onpointercancel = b.onpointerleave = f(false); }
 { const s = $('#stick'), k = s.firstElementChild, mv = e => { const r = s.getBoundingClientRect(); let x = (e.clientX - r.left - 60) / 48, y = (e.clientY - r.top - 60) / 48; const l = Math.max(1, Math.hypot(x, y)); stick.x = x / l; stick.y = y / l; k.style.transform = `translate(${stick.x * 36}px,${stick.y * 36}px)`; }, up = () => { stick.x = stick.y = 0; k.style.transform = ''; };
   s.onpointerdown = e => { s.setPointerCapture(e.pointerId); mv(e); }; s.onpointermove = e => { if (s.hasPointerCapture(e.pointerId)) mv(e); }; s.onpointerup = s.onpointercancel = up; }

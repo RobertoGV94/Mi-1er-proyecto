@@ -4,9 +4,12 @@ import INDICE from './modelos/indice.js';
 
 export { INDICE };
 export const url = f => new URL('./modelos/' + f, import.meta.url).href;
-const tl = new THREE.TextureLoader(); let anis = 4;
+const tl = new THREE.TextureLoader(); let anis = 4, media = false;
+// en teléfono las texturas se guardan a la mitad: ocupan la cuarta parte de la memoria de video
+export const texturasChicas = () => { media = true; };
+function achica(t) { const i = t.image, c = document.createElement('canvas'); c.width = Math.max(4, i.width >> 1); c.height = Math.max(4, i.height >> 1); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, c.width, c.height); t.image = c; }
 export const setAniso = n => { anis = n; };
-export const textura = (f, srgb, rep) => new Promise((ok, no) => tl.load(url(f), t => { t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = anis; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; ok(t); }, undefined, () => no(new Error('No se pudo cargar ' + f))));
+export const textura = (f, srgb, rep) => new Promise((ok, no) => tl.load(url(f), t => { if (media && !f.startsWith('h-')) achica(t); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = anis; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; ok(t); }, undefined, () => no(new Error('No se pudo cargar ' + f))));
 function malla(p) {
   const s = atob(p.d), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i);
   const n = p.v, g = new THREE.BufferGeometry(), e = [0, 1, 2].map(i => (p.hi[i] - p.lo[i]) / 65535); let o = 0; const q = new Uint16Array(b.buffer, o, n * 3), pos = new Float32Array(n * 3); o += n * 6;

@@ -345,8 +345,11 @@ function buildHorizon(scene) {
     const a = r() * 6.283, d = 178 + 430 * Math.pow(r(), 0.8), x = Math.sin(a) * d, z = -Math.cos(a) * d, h = farH(x, z); if (h > 62 || h < -13 || Math.hypot(x - CITY.x, z - CITY.z) < 62 || Math.hypot(x - CASTLE.x, z - CASTLE.z) < 34) continue;
     if (fbm(x * 0.018 + 9, z * 0.018 + 5, 3) < 0.43 || Math.abs(farH(x + 4, z) - h) + Math.abs(farH(x, z + 4) - h) > 8) continue; const k = noise(x * 0.02 + 40, z * 0.02) > 0.52 ? 1 : 0; bins[Math.floor(a / 6.2832 * S) * 2 + k].push([x, h - 0.6, z, 0.9 + r() * 0.9, r() * 6]);
   }
-  bins.forEach((l, b) => { if (!l.length) return; const m = new THREE.InstancedMesh(b % 2 ? pine : crown, mat, l.length); l.forEach(([x, h, z, s, a], i) => { m.setMatrixAt(i, M.compose(P.set(x, h, z), Q.setFromAxisAngle(U, a), K.set(s, s * (0.9 + 0.3 * noise(i, 3)), s))); m.setColorAt(i, b % 2 ? c.setRGB(0.045, 0.085, 0.04).multiplyScalar(0.7 + noise(i, 7) * 0.7) : c.setRGB(0.1, 0.155, 0.045).lerp(new THREE.Color(0.24, 0.2, 0.05), noise(x * 0.03, z * 0.03) * 0.6).multiplyScalar(0.6 + noise(i, 9) * 0.8)); }); m.computeBoundingSphere(); m.renderOrder = 1; scene.add(m); });
+  bins.forEach((l, b) => { if (!l.length) return; const m = new THREE.InstancedMesh(b % 2 ? pine : crown, mat, l.length); l.forEach(([x, h, z, s, a], i) => { m.setMatrixAt(i, M.compose(P.set(x, h, z), Q.setFromAxisAngle(U, a), K.set(s, s * (0.9 + 0.3 * noise(i, 3)), s))); m.setColorAt(i, b % 2 ? c.setRGB(0.045, 0.085, 0.04).multiplyScalar(0.7 + noise(i, 7) * 0.7) : c.setRGB(0.1, 0.155, 0.045).lerp(new THREE.Color(0.24, 0.2, 0.05), noise(x * 0.03, z * 0.03) * 0.6).multiplyScalar(0.6 + noise(i, 9) * 0.8)); }); m.computeBoundingSphere(); m.renderOrder = 1; m.userData.n = l.length; lejanos.push(m); scene.add(m); });
 }
+const lejanos = [];
+// cuántos árboles del horizonte se dibujan (0 a 1)
+export const setLejos = k => lejanos.forEach(m => { m.count = Math.round(m.userData.n * k); });
 
 // ---------- agua ----------
 export function buildWater(scene) {

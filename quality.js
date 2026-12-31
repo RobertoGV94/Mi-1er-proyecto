@@ -1,19 +1,22 @@
 // Calidad gráfica: niveles, y ajuste automático según el tiempo real de cada cuadro.
 export const Q = {
+  ligera: { px: 0.55, grass: 16000, shells: 6, shadow: 1024, rays: 0, aa: 2, lod: 0.6, every: 3, lejos: 0.45 },
   baja: { px: 0.66, grass: 38000, shells: 10, shadow: 1024, rays: 0, aa: 2, lod: 0.75, every: 2 },
   media: { px: 0.75, grass: 80000, shells: 16, shadow: 2048, rays: 1, aa: 2, lod: 0.9, every: 2 },
   alta: { px: 1, grass: 130000, shells: 24, shadow: 3072, rays: 1, aa: 4, lod: 1.25, every: 2 },
 };
 // Escalones del modo automático, del más ligero al más pesado: nivel y escala de resolución.
-export const STEPS = [['baja', 0.8], ['baja', 1], ['media', 0.8], ['media', 1], ['alta', 1]];
-export const START = 3;
+export const STEPS = [['ligera', 1], ['baja', 0.8], ['baja', 1], ['media', 0.8], ['media', 1], ['alta', 1]];
+export const START = 4;
+// en teléfono se empieza más abajo; con buena memoria, en media
+export const inicioMovil = memoria => memoria >= 8 ? 3 : 1;
 export const stepConfig = i => { const [q, k] = STEPS[i]; return { ...Q[q], px: Q[q].px * k }; };
 
 const SLOW = 21, VERY_SLOW = 36, FAST = 17.6; // milisegundos por cuadro
 const WINDOW = 1500, MIN_FRAMES = 8, SETTLE = 1000, GOOD_WINDOWS = 4, REGRET = 20000;
 
 export class AutoQuality {
-  constructor(i = START) { this.i = STEPS[i] ? i : START; this.max = STEPS.length - 1; this.hold = false; this.first = null; this.sinceUp = Infinity; this.reset(); }
+  constructor(i, inicio = START) { this.i = STEPS[i] ? i : inicio; this.max = STEPS.length - 1; this.hold = false; this.first = null; this.sinceUp = Infinity; this.reset(); }
   // Olvida lo medido: tras cargar, cambiar de escena o cambiar de nivel.
   reset(settle = SETTLE) { this.t = []; this.sum = 0; this.good = 0; this.settle = settle; }
   // Recibe la duración de un cuadro. Devuelve true si cambió el escalón.

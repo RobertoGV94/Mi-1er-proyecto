@@ -2,6 +2,17 @@
 
 Juego de rol 3D para el navegador, en español. Exploras un valle inmenso, peleas por turnos, vinculas criaturas salvajes y juntas los tres emblemas que abren las ruinas del Cervastro.
 
+## En el celular
+
+El mismo juego funciona en el navegador del teléfono, en vertical o acostado. Se juega con los dedos:
+
+- **Círculo de la izquierda**: caminar; hasta el borde, correr.
+- **Arrastrar en el paisaje**: mirar alrededor, también mientras caminas.
+- **Dos dedos**: acercar o alejar la cámara.
+- **Saltar**, **Menú** y el botón rojo que aparece cerca de personas y objetos.
+
+Un teléfono con 8 GB de memoria o más empieza en calidad media; los demás empiezan en baja y con texturas más ligeras. La partida se guarda en cada aparato por separado.
+
 ## Cómo abrirlo en tu computadora
 
 Necesitas Chrome o Edge actualizado, conexión a internet (el juego descarga la biblioteca 3D three.js y las fuentes) y Python o Node.js.
@@ -80,9 +91,9 @@ La partida se guarda sola en el navegador después de cada combate, al descansar
 En **Menú > Opciones > Gráficos**:
 
 - **Automática** (así empieza): mide cuánto tarda cada imagen y baja o sube la calidad sola.
-- **Baja**, **Media** o **Alta**: la calidad queda fija en la que elijas.
+- **Ligera**, **Baja**, **Media** o **Alta**: la calidad queda fija en la que elijas.
 
-**Mostrar FPS** enseña arriba cuántas imágenes por segundo logra tu computadora. 60 es muy fluido; menos de 30 se siente lento.
+**Mostrar FPS** enseña arriba cuántas imágenes por segundo logra tu computadora o teléfono. 60 es muy fluido; menos de 30 se siente lento.
 
 ## Archivos
 
